@@ -104,6 +104,21 @@ page_taille_max_ko  = 1500   # taille maximale téléchargée (Ko)
 # Passer de true à false EFFACE aussi ce qui avait déjà été gardé. Dans tous les cas, ces échanges ne sont jamais redonnés au modèle.
 garder_prive = false
 
+[documentaire]
+# Mode « documentaire » : pour un exposé, une biographie, « qui est X ? », « parle-moi de… », Athena cherche l'article Wikipédia, le LIT, et rédige
+# UNIQUEMENT d'après ce texte (un petit modèle invente quand il répond de mémoire ; il résume bien un texte qu'on lui donne).
+# Les questions d'actualité ne passent pas par là. Si aucun article ne correspond, Athena répond de mémoire (avec la mention « non vérifiée »).
+# « développe », « plus long », « en 50 lignes » juste après un exposé reprennent le même article.
+actif          = true
+max_caracteres = 5500                # texte de l'article transmis au modèle (le contexte du modèle est limité : reste sous ~8000)
+wikipedia      = "fr.wikipedia.org"  # seul un site *.wikipedia.org est accepté (ex. "en.wikipedia.org")
+phrases        = 18                  # longueur d'un exposé quand tu n'en demandes aucune (en phrases)
+
+[affichage]
+# Mention sous une réponse de CONNAISSANCE faite sans aucune recherche : « Réponse de mémoire, non vérifiée : elle peut contenir des erreurs. »
+mention_memoire       = true
+mention_memoire_mots  = 25           # seulement si la réponse compte au moins ce nombre de mots (pas pour « bonjour », « merci »)
+
 [veille]
 # « News IA » (cette section s'appelle [veille] pour la compatibilité) : « donne-moi les news IA », « quoi de neuf côté modèles ? »
 # ou clic sur la pastille « News IA » (en haut à droite).

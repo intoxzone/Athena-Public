@@ -38,6 +38,8 @@ DEFAULT_KEY = "__defaut__"   # valeur de la liste déroulante pour « Par défau
 # Mots repérés dans les statuts envoyés par le moteur
 ACTIVE_STATUS   = ("Écoute", "Transcription", "Réflexion", "Recherche", "Chargement")
 THINKING_STATUS = ("Réflexion", "Recherche", "Lecture", "Routine")
+NOTE_TEXTS = {"memoire": "Réponse de mémoire, non vérifiée : elle peut contenir des erreurs.",      # mention sous une réponse
+              "doc": "Rédigé d'après un extrait de Wikipédia (source ci-dessous)."}
 
 
 def main(page: ft.Page):
@@ -65,6 +67,7 @@ def main(page: ft.Page):
     pending_mails = None                # mails en capsules demandés par le moteur, rattachés à la prochaine réponse
     pending_agenda = None               # agenda en capsules demandé par le moteur, rattaché à la prochaine réponse
     pending_actions = []                # boutons d'action demandés par le moteur (ex. « thunderbird »), rattachés à la prochaine réponse
+    pending_note = None                 # mention demandée par le moteur ("memoire" ou "doc"), rattachée à la prochaine réponse
     # Audio choisi par l'utilisateur (mémorisé dans prefs.json) : la fenêtre « Audio » ne s'ouvre qu'au premier allumage du micro
     audio_pref = engine.load_prefs().get("audio")
     audio_pref = audio_pref if isinstance(audio_pref, dict) else {}
@@ -484,7 +487,7 @@ def main(page: ft.Page):
                               spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         return ft.Column(out, spacing=10)
 
-    def ai_block(text, sources=None, actions=None, agenda=None, mails=None, veille_data=None):
+    def ai_block(text, sources=None, actions=None, agenda=None, mails=None, veille_data=None, note=None):
         copy_icon = ft.Icon(ft.Icons.CONTENT_COPY, size=18, color=TEXT_2)
         copy_label = ft.Text("Copier", size=14, color=TEXT_2)
 
@@ -507,6 +510,10 @@ def main(page: ft.Page):
             ft.Row([ft.Container(on_click=copy, ink=True, border_radius=10, padding=ft.Padding.symmetric(horizontal=10, vertical=10),
                                  content=ft.Row([copy_icon, copy_label], spacing=8, tight=True))]),
         ]
+        if note in NOTE_TEXTS:       # mention discrète sous le texte : « de mémoire, non vérifiée » ou « d'après Wikipédia »
+            parts.insert(2, ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, size=15, color=TEXT_2),
+                                    ft.Text(NOTE_TEXTS[note], size=12, color=TEXT_2, expand=True)],
+                                   spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         if "thunderbird" in (actions or []):
             parts.append(ft.Row([thunderbird_button()]))       # à la fin du message
         if "agenda_connect" in (actions or []):
@@ -628,7 +635,8 @@ def main(page: ft.Page):
             block = ai_block(text, t["sources"], extra.get("actions"),
                              extra.get("agenda") if agenda_ok(extra.get("agenda")) else None,
                              extra.get("mails") if mails_ok(extra.get("mails")) else None,
-                             extra.get("veille") if veille_ok(extra.get("veille")) else None)
+                             extra.get("veille") if veille_ok(extra.get("veille")) else None,
+                             extra.get("note") if extra.get("note") in NOTE_TEXTS else None)
             return ft.Column([block] if t.get("part") else [question_text(t["q"]), block], spacing=16)
         except Exception as ex:
             print(f"[Historique] un échange n'a pas pu être redessiné à l'identique ({type(ex).__name__}) : texte seul affiché.")
@@ -756,7 +764,7 @@ def main(page: ft.Page):
 
     # ------------------------------------------------------------------ messages venant du moteur
     def handle_ui_message(msg_type, data):
-        nonlocal assistant, current_turn, pending_sources, pending_actions, pending_agenda, pending_mails, pending_veille, mic_on, conv_id, last_question, turn_private, routine_active
+        nonlocal assistant, current_turn, pending_sources, pending_actions, pending_agenda, pending_mails, pending_veille, pending_note, mic_on, conv_id, last_question, turn_private, routine_active
         if msg_type == "mode":
             # Le moteur a changé de mode de lui-même (ex. chargement de la voix impossible) : le micro suit
             mic_on = (data == "oral")
@@ -791,7 +799,7 @@ def main(page: ft.Page):
         elif msg_type == "user_text":
             hide_pending()
             show_chat()
-            pending_sources, pending_actions, pending_agenda, pending_mails, pending_veille = [], [], None, None, None
+            pending_sources, pending_actions, pending_agenda, pending_mails, pending_veille, pending_note = [], [], None, None, None, None
             last_question, turn_private = data, False
             current_turn = ft.Column([question_text(data)], spacing=16)
             chat_list.controls.append(current_turn)
@@ -811,6 +819,8 @@ def main(page: ft.Page):
             set_veille_badge(state=data)
         elif msg_type == "mails":
             pending_mails = data if mails_ok(data) else None           # données des mails (capsules)
+        elif msg_type == "note":
+            pending_note = data if data in NOTE_TEXTS else None        # liste blanche : seules les mentions connues s'affichent
         elif msg_type == "private":
             turn_private = True              # mails / agenda : écrits en entier dans history.json seulement si garder_prive est vrai (sinon note neutre)
         elif msg_type == "sources":
@@ -822,9 +832,9 @@ def main(page: ft.Page):
             if current_turn is None:        # réponse sans question (erreur, veille...)
                 current_turn = ft.Column([], spacing=16)
                 chat_list.controls.append(current_turn)
-            current_turn.controls.append(ai_block(data, pending_sources, pending_actions, pending_agenda, pending_mails, pending_veille))
-            extra = {"actions": pending_actions, "agenda": pending_agenda, "mails": pending_mails, "veille": pending_veille}      # de quoi redessiner ce bloc à l'identique
-            pending_actions, pending_agenda, pending_mails, pending_veille = [], None, None, None
+            current_turn.controls.append(ai_block(data, pending_sources, pending_actions, pending_agenda, pending_mails, pending_veille, pending_note))
+            extra = {"actions": pending_actions, "agenda": pending_agenda, "mails": pending_mails, "veille": pending_veille, "note": pending_note}      # de quoi redessiner ce bloc à l'identique
+            pending_actions, pending_agenda, pending_mails, pending_veille, pending_note = [], None, None, None, None
             question, saved, part = last_question, data, None
             if question is None and routine_active:        # parties suivantes de la routine : le titre du bloc sert de question
                 title, sep, rest = data.partition("\n\n")
@@ -877,6 +887,7 @@ def main(page: ft.Page):
                  "on_ai_text": lambda text: ui_queue.put(("ai_text", text)), "on_sources": lambda sources: ui_queue.put(("sources", sources)), "on_stop": lambda: ui_queue.put(("stop", "")),
                  "on_mode": lambda mode: ui_queue.put(("mode", mode)),
                  "on_private": lambda: ui_queue.put(("private", "")),
+                 "on_note": lambda kind: ui_queue.put(("note", kind)),
                  "on_routine": lambda active: ui_queue.put(("routine", bool(active))),
                  "on_action": lambda name: ui_queue.put(("action", name)), "on_agenda": lambda data: ui_queue.put(("agenda", data)), "on_mails": lambda data: ui_queue.put(("mails", data)), "on_veille": lambda data: ui_queue.put(("veille", data)),
                  "on_quit": lambda: ui_queue.put(("quit", "")),

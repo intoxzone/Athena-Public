@@ -25,6 +25,7 @@ _SOURCE_KEYS = ("title", "url", "kind", "subtitle", "snippet", "via")        # v
 MAX_EXTRA = 150000           # taille maximale (en caractères JSON) des données d'affichage gardées par échange
 _ACTIONS = ("thunderbird", "agenda_connect")      # boutons d'action connus (liste blanche)
 _EXTRA_DICTS = ("agenda", "mails", "veille")      # données d'affichage : capsules agenda, capsules mails, cartes News IA
+_NOTES = ("memoire", "doc")                       # mentions sous une réponse : « de mémoire, non vérifiée » / « d'après Wikipédia »
 
 
 def is_private(turn):
@@ -46,6 +47,8 @@ def _clean_extra(extra, keep_private=True):
         out[key] = val
     actions = [a for a in (extra.get("actions") or []) if isinstance(a, str) and a in _ACTIONS]
     if actions: out["actions"] = list(dict.fromkeys(actions))
+    note = extra.get("note")
+    if isinstance(note, str) and note in _NOTES: out["note"] = note
     if len(json.dumps(out, ensure_ascii=False)) > MAX_EXTRA: return {}      # trop gros : on garde seulement le texte
     return out
 
