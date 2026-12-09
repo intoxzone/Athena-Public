@@ -186,6 +186,25 @@ def searx_user():
     return get_secret("ATHENA_SEARX_USER") or SEARX_USER
 
 
+def searx_failed_engines(data):
+    """Moteurs signalés en échec par SearXNG quand il ne renvoie AUCUN résultat : liste de (moteur, raison), vide sinon.
+    La réponse JSON de SearXNG contient `unresponsive_engines` = [[moteur, raison], ...]. Sans résultat ET avec des moteurs en échec,
+    « aucun résultat » ne veut pas dire « ça n'existe pas » mais « la recherche ne marche pas » (ex. 08/12/2026 : DNS du conteneur en panne)."""
+    if not isinstance(data, dict) or data.get("results"): return []
+    out = []
+    for item in data.get("unresponsive_engines") or []:
+        if isinstance(item, (list, tuple)) and item:
+            out.append((str(item[0])[:40], str(item[1])[:60] if len(item) > 1 else ""))
+        elif isinstance(item, str):
+            out.append((item[:40], ""))
+    return out[:10]
+
+
+def searx_failed_text(failed, with_reason=False):
+    """« brave, duckduckgo, google cse » (avec with_reason : « brave (trop de requêtes), duckduckgo (CAPTCHA) »)."""
+    return ", ".join(f"{n} ({r})" if (with_reason and r) else n for n, r in failed)
+
+
 def greeting_text():
     """Salutation vocale au démarrage en mode oral : « Salut <prénom> c'est Aténa… » (prénom = [ecoute] prenom de config.toml, facultatif)."""
     return f"Salut {USER_NAME} c'est Aténa. Comment puis-je t'aider ?" if USER_NAME else "Salut, c'est Aténa. Comment puis-je t'aider ?"
@@ -198,6 +217,7 @@ def normalize_text(text):
 
 
 NO_RESULTS = "Aucun résultat."          # ce que renvoie _search_web quand la recherche ne trouve rien
+SEARCH_DOWN = "Recherche indisponible."   # ce que renvoie _search_web quand il n'y a aucun résultat ET que des moteurs de SearXNG n'ont pas répondu (panne)
 
 # Mots de politesse / de liaison qui ne servent à rien dans une recherche (comparés sans accent ni majuscule)
 _QUERY_FILLER = set("""tu peux peut pouvez regarder regarde regardes voir vois sur le la les l un une des de du d pour que qui quoi moi me m te t ta ton tes
@@ -940,10 +960,14 @@ def search_jobs_web(keywords, city, contract=None, limit=None):
             r = requests.get(SEARX_URL, params={"q": q, "format": "json", "time_range": "month", "pageno": page}, timeout=10,
                              auth=(searx_user(), password))
             r.raise_for_status()
-            raw +=r.json().get("results", [])
+            data = r.json()
+            raw += data.get("results", [])
         except (requests.exceptions.RequestException, ValueError):
             if page == 1: raise JobError("la recherche web est injoignable")
             break
+        failed = searx_failed_engines(data)
+        if page == 1 and failed:        # aucun résultat ET des moteurs sans réponse : une panne, pas « aucune offre »
+            raise JobError(f"la recherche web est en panne (moteurs sans réponse : {searx_failed_text(failed)})")
         if sum(1 for res in raw if _mentions_city(res, city)) >= limit: break
     sites = [s.lower() for s in JOB_SITES]
     pref, other = [], []
@@ -1075,15 +1099,20 @@ def searx_search(query, limit=6, time_range="day"):
     """Résultats SearXNG [{title, url, content}] (les plus récents d'abord : du jour, sinon de la semaine). Lève RoutineError."""
     password = get_secret("ATHENA_SEARX_PASSWORD")
     if not password or not SEARX_URL: raise RoutineError("la recherche web n'est pas configurée (adresse [recherche] url de config.toml ou variable ATHENA_SEARX_PASSWORD absente)")
+    failed = []
     for tr in ([time_range, "week"] if time_range else [None]):
         params = {"q": query, "format": "json", **({"time_range": tr} if tr else {})}
         try:
             r = requests.get(SEARX_URL, params=params, timeout=ROUTINE_TIMEOUT + 5, auth=(searx_user(), password))
             r.raise_for_status()
-            found =[x for x in r.json().get("results", []) if str(x.get("url", "")).lower().startswith(("http://", "https://"))]
+            data = r.json()
+            found =[x for x in data.get("results", []) if str(x.get("url", "")).lower().startswith(("http://", "https://"))]
         except (requests.exceptions.RequestException, ValueError):
             raise RoutineError("la recherche web est injoignable")
         if found: return found[:limit]
+        failed = searx_failed_engines(data) or failed
+    if failed:        # aucun résultat ET des moteurs sans réponse : une panne, pas « rien à signaler »
+        raise RoutineError(f"la recherche web est en panne (moteurs sans réponse : {searx_failed_text(failed)})")
     return []
 
 
@@ -2176,14 +2205,22 @@ class AssistantEngine:
         if not password or not SEARX_URL:
             self._log("[Recherche] Recherche web non configurée : adresse [recherche] url de config.toml ou variable ATHENA_SEARX_PASSWORD absente.")
             return "Erreur : la recherche web n'est pas configurée."
+        self._search_failed = []
         try:
             r = requests.get(SEARX_URL, params={"q": query, "format": "json"}, timeout=10, auth=(user, password))
             r.raise_for_status()
-            fetched = r.json().get("results", [])[:SOURCES_MAX]
+            data = r.json()
+            fetched = data.get("results", [])[:SOURCES_MAX]
             results = fetched[:max(4, min(self._wanted, 8))]      # le modèle lit 4 à 8 résultats (contexte limité)
             self._last_query = query
             self._log(f"[Recherche] « {query} » → {len(results)} résultat(s)")
-            if not results: return NO_RESULTS
+            if not results:
+                failed = searx_failed_engines(data)
+                if failed:                                        # rien trouvé ET des moteurs sans réponse : c'est une panne, pas une absence de résultat
+                    self._search_failed = failed
+                    self._log(f"[Recherche] moteurs sans réponse : {searx_failed_text(failed, True)} → recherche web en panne côté serveur")
+                    return SEARCH_DOWN
+                return NO_RESULTS
             # ÉTAPE 2 : plus d'URL (sinon le LLM les recopie et Kokoro les lit), extraits raccourcis
             lines = []
             for res in results:
@@ -2364,7 +2401,7 @@ class AssistantEngine:
                 if tool_calls and self.running:
                     self._set_status("Recherche web...")
                     if self.mode == "oral": self._say("Je vérifie sur internet.")   # dit pendant la recherche
-                    searched, found, empty_query = False, False, ""
+                    searched, found, empty_query, down, down_query = False, False, "", [], ""
                     for tc in tool_calls:
                         fn = tc.get("function", {})
                         if fn.get("name") != "search_web": continue
@@ -2379,14 +2416,24 @@ class AssistantEngine:
                             if simpler and normalize_text(simpler).split() != normalize_text(query).split() and self.running:
                                 self._log(f"[Recherche] aucun résultat : nouvel essai avec des mots-clés « {simpler} »")
                                 query, res = simpler, self._search_web(simpler)
-                        if res == NO_RESULTS: empty_query = empty_query or simplify_query(query) or query
+                        if res == SEARCH_DOWN:                      # moteurs sans réponse : panne côté serveur, inutile de réessayer avec d'autres mots
+                            down, down_query = down or list(self._search_failed), down_query or simplify_query(query) or query
+                        elif res == NO_RESULTS: empty_query = empty_query or simplify_query(query) or query
                         else: found = True
                         messages.extend([{"role": "assistant", "content": "", "tool_calls": [tc]}, {"role": "tool", "content": res}])
                         searched = True
                     if searched and self.running:
-                        if found or not empty_query:
+                        if found or (not empty_query and not down):
                             more, _ = self._stream_chat(messages)
                             full += more
+                        elif down:
+                            # Aucun résultat ET des moteurs de recherche qui ne répondent pas : le CODE le dit clairement (le modèle ne serait pas
+                            # appelé, et « aucun résultat, précise le nom » enverrait l'utilisateur sur une fausse piste).
+                            full += (f"Ma recherche web est en panne ou bloquée en ce moment : je n'ai rien trouvé pour « {down_query} », "
+                                     f"et ces moteurs ne répondent pas : {searx_failed_text(down)}. "
+                                     "Ça ne veut pas dire que ça n'existe pas : réessaie dans quelques minutes.")
+                            self._log("[Recherche] recherche web en panne : réponse donnée par le code (le modèle n'est pas appelé)")
+                            if self.mode == "oral": self._say("Ma recherche web ne répond pas en ce moment. Réessaie dans quelques minutes.")
                         else:
                             # Aucun résultat, même après le 2e essai : c'est le CODE qui répond (le modèle spéculait : « rumeur », « faux nom »...).
                             # L'absence de résultat ne prouve jamais qu'une chose n'existe pas.
