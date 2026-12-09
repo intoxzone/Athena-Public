@@ -30,7 +30,7 @@ Une interface sombre et sobre : l'historique des discussions à gauche, la conve
 
 - **Deux modes** : écrit (clavier, par défaut) et oral (micro). Le micro-interrupteur bascule de l'un à l'autre ; la voix n'est chargée qu'à la première activation du micro.
 - **Réveil par la voix** : dis « Athena », puis ta question. Commandes « stop », « mets-toi en veille », « déconnecte ».
-- **Recherche web** avec sources cliquables sous la réponse (via ta propre instance [SearXNG](https://docs.searxng.org)). Chaque source indique le moteur de recherche qui l'a trouvée (« via Google + Brave »).
+- **Recherche web** avec sources cliquables sous la réponse (via ta propre instance [SearXNG](https://docs.searxng.org)). Chaque source indique le moteur de recherche qui l'a trouvée (« via Google + Brave »). Un compteur en haut, à côté de celui des tokens, affiche les recherches faites ce mois-ci avec l'API Brave (« 37 / 1000 ») et prévient quand le quota gratuit approche.
 - **Lecture d'une page web** : colle un lien ou clique sur « Lire » sous une source, Athena résume la page.
 - **Exposés et biographies d'après Wikipédia** : « fais-moi un exposé sur Charlemagne », « qui est Marie Curie ? », « parle-moi de la photosynthèse ». Athena lit l'article et rédige **uniquement d'après ce texte** au lieu de répondre de mémoire (un petit modèle invente facilement sur les sujets de connaissance). « Développe » ou « en 50 lignes » juste après reprend le même article.
 - **Mention « réponse de mémoire, non vérifiée »** sous les réponses de connaissance faites sans recherche, pour savoir quand se méfier.
@@ -179,6 +179,7 @@ L'autorisation est gardée dans `agenda_token.json`, un fichier **secret** que G
 | `veille.py` | « News IA » |
 | `history.py` | historique des discussions |
 | `reminders.py` | minuteurs, rappels et réveils |
+| `usage.py` | compteur mensuel des recherches Brave |
 | `meteo.py` | météo à la demande (Open-Meteo) |
 | `calcul.py` | calculs, conversions d'unités et de devises |
 | `logs.py` | horodatage de la console |

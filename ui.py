@@ -38,6 +38,7 @@ DEFAULT_KEY = "__defaut__"   # valeur de la liste déroulante pour « Par défau
 # Mots repérés dans les statuts envoyés par le moteur
 ACTIVE_STATUS   = ("Écoute", "Transcription", "Réflexion", "Recherche", "Chargement")
 THINKING_STATUS = ("Réflexion", "Recherche", "Lecture", "Routine")
+BRAVE_MIN_WIDTH = 960       # largeur (à droite de la barre latérale) à partir de laquelle l'encart Brave a la place d'être affiché dans l'en-tête
 NOTE_TEXTS = {"memoire": "Réponse de mémoire, non vérifiée : elle peut contenir des erreurs.",      # mention sous une réponse
               "doc": "Rédigé d'après un extrait de Wikipédia (source ci-dessous)."}
 
@@ -152,6 +153,9 @@ def main(page: ft.Page):
     audio_note = ft.Text("", size=13, color=TEXT_2)
     show_tokens = bool(engine.load_prefs().get("ui", {}).get("tokens", True))
     tokens_switch = ft.Switch(value=show_tokens, active_color=ACCENT)
+    show_brave = bool(engine.load_prefs().get("ui", {}).get("brave", True))
+    brave_switch = ft.Switch(value=show_brave, active_color=ACCENT)
+    brave_state = {"info": None, "avail": 99999}          # dernier compteur reçu du moteur ; largeur disponible à droite de la barre latérale
     audio_edit_btn = ft.Container(ink=True, border_radius=22, border=ft.Border.all(1, "#5A5F67"), height=44, alignment=ft.Alignment.CENTER,
                                   padding=ft.Padding.symmetric(horizontal=20),
                                   content=ft.Text("Modifier", size=15, weight=ft.FontWeight.W_600, color=TEXT))
@@ -170,6 +174,8 @@ def main(page: ft.Page):
             ft.Text("AFFICHAGE", size=13, weight=ft.FontWeight.W_600, color=TEXT_2),
             ft.Row([ft.Text("Compteur de tokens (en haut)", size=14, color=TEXT), tokens_switch],
                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([ft.Text("Compteur Brave (en haut)", size=14, color=TEXT), brave_switch],
+                   alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ft.Text("La voix, la pause de fin de phrase, le modèle et les mots-clés de recherche se règlent dans config.toml.",
                     size=13, color=TEXT_2),
         ], spacing=20))
@@ -185,6 +191,33 @@ def main(page: ft.Page):
         padding=ft.Padding.symmetric(horizontal=12, vertical=6), tooltip="Tokens générés par l'IA (masquable dans ⚙)",
         content=ft.Column([ft.Row([tok_dot, tok_title, tok_count], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER), tok_detail],
                           spacing=2, tight=True))
+
+    # ------------------------------------------------------------------ encart « Brave » (même dessin que « Génération », juste à sa droite)
+    # Recherches faites par Athena avec l'API Brave ce mois-ci / quota gratuit mensuel. Point gris ; orange à partir de 80 % ; rouge à 100 %.
+    brave_dot = ft.Container(width=8, height=8, border_radius=4, bgcolor=TEXT_2)
+    brave_title = ft.Text("Brave", size=12, color=TEXT_2)
+    brave_count = ft.Text("", size=12, weight=ft.FontWeight.W_600, color=TEXT)
+    brave_detail = ft.Text("", size=12, color=TEXT_2)
+    brave_box = ft.Container(
+        visible=False, bgcolor=SURFACE, border=ft.Border.all(1, BORDER), border_radius=12, margin=ft.Margin.only(left=8),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+        tooltip="Recherches faites par Athena avec l'API Brave ce mois-ci. Les autres usages de ton SearXNG (Open WebUI…) ne sont pas comptés. "
+                "Le quota gratuit est d'environ 1 000 par mois (masquable dans ⚙).",
+        content=ft.Column([ft.Row([brave_dot, brave_title, brave_count], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER), brave_detail],
+                          spacing=2, tight=True))
+
+    def refresh_brave():
+        """Met à jour l'encart Brave d'après le dernier compteur reçu ; il disparaît si la fenêtre est trop étroite (l'en-tête n'aurait plus la place)."""
+        info = brave_state["info"]
+        ok = (isinstance(info, dict) and isinstance(info.get("used"), int) and isinstance(info.get("limit"), int)
+              and not isinstance(info.get("used"), bool) and info["limit"] > 0 and info["used"] >= 0)
+        brave_box.visible = bool(show_brave and ok and brave_state["avail"] >= BRAVE_MIN_WIDTH)
+        if not ok: return
+        used, limit = info["used"], info["limit"]
+        share = used / limit
+        brave_count.value = f"{used} / {limit}"
+        brave_dot.bgcolor = VEILLE_FIT_COLORS["no"] if share >= 1 else ACCENT if share >= 0.8 else TEXT_2
+        brave_detail.value = "quota atteint ?" if share >= 1 else "quota bientôt atteint" if share >= 0.8 else "recherches ce mois-ci"
 
     # ------------------------------------------------------------------ fenêtre « Audio » (choix du micro et de la sortie)
     dd_in = ft.Dropdown(label="Micro", width=412, text_size=14, border=ft.OutlineInputBorder(side=ft.BorderSide(1, BORDER)))
@@ -744,6 +777,8 @@ def main(page: ft.Page):
         w = getattr(page, "width", None) or getattr(page.window, "width", None)     # largeur réelle, sinon celle demandée au démarrage
         if not w: return
         avail = int(w - (SIDEBAR_W if sidebar.visible else 0))                 # largeur de la zone à droite de la barre latérale
+        brave_state["avail"] = avail
+        refresh_brave()                                                        # l'encart Brave se masque quand l'en-tête manque de place
         cw = max(420, min(CONTENT_W, avail - 48))                              # largeur de la colonne de conversation
         side = max(24, (avail - cw) // 2)                                      # marge de chaque côté : la colonne reste centrée
         chat_list.padding = ft.Padding.only(left=side, right=side, top=36, bottom=24)
@@ -830,6 +865,9 @@ def main(page: ft.Page):
             set_veille_badge(state=data)
         elif msg_type == "mails":
             pending_mails = data if mails_ok(data) else None           # données des mails (capsules)
+        elif msg_type == "usage":
+            brave_state["info"] = data if isinstance(data, dict) else None        # compteur de recherches Brave du mois (validé dans refresh_brave)
+            refresh_brave()
         elif msg_type == "reminder":
             show_chat()          # un rappel arrive : il s'affiche dans la conversation (jamais enregistré dans l'historique), la fenêtre passe devant
             chat_list.controls.append(ai_block(str(data)[:500]))
@@ -904,6 +942,7 @@ def main(page: ft.Page):
                  "on_private": lambda: ui_queue.put(("private", "")),
                  "on_note": lambda kind: ui_queue.put(("note", kind)),
                  "on_reminder": lambda text: ui_queue.put(("reminder", text)),
+                 "on_usage": lambda info: ui_queue.put(("usage", info)),
                  "on_routine": lambda active: ui_queue.put(("routine", bool(active))),
                  "on_action": lambda name: ui_queue.put(("action", name)), "on_agenda": lambda data: ui_queue.put(("agenda", data)), "on_mails": lambda data: ui_queue.put(("mails", data)), "on_veille": lambda data: ui_queue.put(("veille", data)),
                  "on_quit": lambda: ui_queue.put(("quit", "")),
@@ -1032,6 +1071,14 @@ def main(page: ft.Page):
         engine.save_prefs({**prefs, "ui": {**(prefs.get("ui") if isinstance(prefs.get("ui"), dict) else {}), "tokens": show_tokens}})
         page.update()
 
+    def toggle_brave(e):
+        nonlocal show_brave
+        show_brave = bool(brave_switch.value)
+        refresh_brave()
+        prefs = engine.load_prefs()
+        engine.save_prefs({**prefs, "ui": {**(prefs.get("ui") if isinstance(prefs.get("ui"), dict) else {}), "brave": show_brave}})
+        page.update()
+
     def close_settings(e):
         scrim.visible = panel.visible = False
         page.update()
@@ -1076,7 +1123,9 @@ def main(page: ft.Page):
     close_btn.on_click = close_settings
     scrim.on_click = close_settings
     brand.controls.append(tokens_box)      # l'encart se place à droite du mot « Athena », dans l'en-tête
+    brand.controls.append(brave_box)       # puis celui des recherches Brave, juste à sa droite (même dessin)
     tokens_switch.on_change = toggle_tokens
+    brave_switch.on_change = toggle_brave
     audio_edit_btn.on_click = edit_audio
     audio_ok.on_click = validate_audio
     audio_cancel.on_click = cancel_audio

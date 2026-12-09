@@ -43,3 +43,8 @@ veille_vue.json.tmp
 reminders.json
 reminders.json.tmp
 reminders.json.bad
+
+# Compteur mensuel des recherches Brave (personnel)
+usage.json
+usage.json.tmp
+usage.json.bad

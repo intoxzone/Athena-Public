@@ -13,6 +13,7 @@ import veille                                   # veille des nouveaux modèles I
 import calcul                                   # calculs, conversions d'unités et de devises exacts (voir calcul.py)
 import meteo                                    # météo à la demande par le code, sans modèle (voir meteo.py)
 import reminders                                # rappels, minuteurs, réveils locaux (voir reminders.py)
+import usage as usage_mod                       # compteur mensuel des recherches Brave (voir usage.py)
 from kokoro_onnx import Kokoro
 from vosk import Model as VoskModel, KaldiRecognizer, SetLogLevel
 
@@ -88,6 +89,9 @@ DOC_WIKI_HOST = "fr.wikipedia.org"   # Wikipédia interrogée (seul un site *.wi
 DOC_SENTENCES = 18                # longueur d'un exposé quand l'utilisateur n'en demande aucune (en phrases)
 NOTE_MEMORY = True                # mention « réponse de mémoire, non vérifiée » sous les réponses de connaissance faites sans recherche
 NOTE_MEMORY_MIN_WORDS = 25        # ... seulement si la réponse compte au moins ce nombre de mots (pas pour « bonjour », « merci »...)
+BRAVE_COUNTER = True              # compter les recherches faites avec l'API Brave et les afficher en haut (réglage [affichage] compteur_brave)
+BRAVE_QUOTA = 1000                # quota gratuit mensuel de Brave (environ 1 000 recherches ; réglage [recherche] quota_brave)
+BRAVE_QUOTA_ENGINE = "braveapi"   # nom, dans SearXNG, du moteur qui consomme ce quota (réglage [recherche] moteur_quota)
 REMINDERS_ACTIVE = True           # rappels, minuteurs et réveils (réglage [rappels] actif)
 REMINDER_SOUND = True             # bip quand un rappel sonne (réglage [rappels] son)
 METEO_DIRECT = True               # météo à la demande, écrite par le code d'après Open-Meteo, sans modèle (réglage [outils] meteo_directe)
@@ -211,6 +215,43 @@ def searx_failed_engines(data):
         elif isinstance(item, str):
             out.append((item[:40], ""))
     return out[:10]
+
+
+_usage = None                  # compteur mensuel des recherches Brave (créé à la première utilisation)
+_USAGE_NOTIFY = None           # appelé après chaque recherche comptée : l'interface met son compteur à jour (voir AssistantEngine._emit_usage)
+
+
+def usage_store():
+    global _usage
+    if _usage is None: _usage = usage_mod.UsageStore()
+    return _usage
+
+
+def usage_info():
+    """{"used", "limit", "month"} : recherches Brave faites par Athena ce mois-ci, quota mensuel, mois (AAAA-MM)."""
+    return {"used": usage_store().brave_count(), "limit": BRAVE_QUOTA, "month": usage_mod.current_month()}
+
+
+def _quota_engine_queried(data, name):
+    """Vrai si la réponse de SearXNG montre que le moteur du quota (ex. « braveapi ») a été interrogé : il a donné des résultats, ou il a échoué
+    sans être « suspendu » (un moteur suspendu n'a pas été appelé, donc n'a rien consommé)."""
+    if not isinstance(data, dict) or not name: return False
+    for res in data.get("results") or []:
+        if isinstance(res, dict) and name in (res.get("engines") or [res.get("engine")]): return True
+    for item in data.get("unresponsive_engines") or []:
+        if isinstance(item, (list, tuple)) and item and item[0] == name and "suspend" not in str(item[1] if len(item) > 1 else "").lower(): return True
+    return False
+
+
+def note_searx_response(data):
+    """Compte une recherche Brave de plus si cette réponse de SearXNG en a consommé une. Aucune adresse, requête ni résultat n'est enregistré :
+    seulement un nombre par mois."""
+    if not BRAVE_COUNTER or not _quota_engine_queried(data, BRAVE_QUOTA_ENGINE): return
+    n = usage_store().add_brave()
+    if n in (int(BRAVE_QUOTA * 0.8), BRAVE_QUOTA): print(f"[Recherche] quota Brave : {n} / {BRAVE_QUOTA} recherches ce mois-ci")
+    if _USAGE_NOTIFY:
+        try: _USAGE_NOTIFY()
+        except Exception: pass
 
 
 def searx_failed_text(failed, with_reason=False):
@@ -375,6 +416,9 @@ _CONFIG_MAP = [
     ("documentaire", "max_caracteres", "DOC_MAX_CHARS",    int,   (1000, 12000)),
     ("documentaire", "wikipedia",    "DOC_WIKI_HOST",      str,   None),
     ("documentaire", "phrases",      "DOC_SENTENCES",      int,   (5, 80)),
+    ("affichage", "compteur_brave",  "BRAVE_COUNTER",      bool,  None),
+    ("recherche", "quota_brave",     "BRAVE_QUOTA",        int,   (1, 10000000)),
+    ("recherche", "moteur_quota",    "BRAVE_QUOTA_ENGINE", str,   None),
     ("rappels", "actif",             "REMINDERS_ACTIVE",   bool,  None),
     ("rappels", "son",               "REMINDER_SOUND",     bool,  None),
     ("outils", "meteo_directe",      "METEO_DIRECT",       bool,  None),
@@ -1076,6 +1120,7 @@ def search_jobs_web(keywords, city, contract=None, limit=None):
                              auth=(searx_user(), password))
             r.raise_for_status()
             data = r.json()
+            note_searx_response(data)                              # compteur de recherches Brave (affiché en haut)
             raw += data.get("results", [])
         except (requests.exceptions.RequestException, ValueError):
             if page == 1: raise JobError("la recherche web est injoignable")
@@ -1221,6 +1266,7 @@ def searx_search(query, limit=6, time_range="day"):
             r = requests.get(SEARX_URL, params=params, timeout=ROUTINE_TIMEOUT + 5, auth=(searx_user(), password))
             r.raise_for_status()
             data = r.json()
+            note_searx_response(data)                              # compteur de recherches Brave (affiché en haut)
             found =[x for x in data.get("results", []) if str(x.get("url", "")).lower().startswith(("http://", "https://"))]
         except (requests.exceptions.RequestException, ValueError):
             raise RoutineError("la recherche web est injoignable")
@@ -1767,6 +1813,8 @@ class AssistantEngine:
         self._pending_turns = None                 # discussion à restaurer dès que le moteur est démarré (voir restore_history)
         self._doc = None                           # dernier article lu en mode documentaire (pour « développe », « plus long »...)
         self.reminders = reminders.ReminderStore()  # rappels, minuteurs, réveils (reminders.json)
+        global _USAGE_NOTIFY
+        _USAGE_NOTIFY = self._emit_usage            # chaque recherche Brave comptée met à jour le compteur de l'interface
         self._mail_unread = 0                      # nombre de mails non lus du dernier résumé
         self._mail_data = None                     # mails du dernier résumé sous forme de données (capsules de l'interface)
         self._abort = threading.Event()            # commande « stop » : coupe la voix, la réponse en cours et la routine
@@ -1825,6 +1873,12 @@ class AssistantEngine:
         """Compteur de génération pour l'encart de l'interface (facultatif : callback on_tokens)."""
         if 'on_tokens' in self.callbacks:
             try: self.callbacks['on_tokens'](info)
+            except Exception: pass
+
+    def _emit_usage(self):
+        """Envoie à l'interface le nombre de recherches Brave du mois (compteur en haut, à côté de celui des tokens)."""
+        if BRAVE_COUNTER and 'on_usage' in self.callbacks:
+            try: self.callbacks['on_usage'](usage_info())
             except Exception: pass
 
     def _emit_note(self, kind):
@@ -2081,6 +2135,7 @@ class AssistantEngine:
         self.ready.set()
         if self.mode == "oral":            # en mode texte, pas de salutation à voix haute
             self._speak(greeting_text())
+        self._emit_usage()                 # le compteur Brave s'affiche dès le démarrage (valeur du mois en cours)
         if REMINDERS_ACTIVE: threading.Thread(target=self._reminder_loop, daemon=True).start()      # surveille les rappels et minuteurs
         threading.Thread(target=self._main_loop, daemon=True).start()
 
@@ -2332,6 +2387,7 @@ class AssistantEngine:
             r = requests.get(SEARX_URL, params={"q": query, "format": "json"}, timeout=10, auth=(user, password))
             r.raise_for_status()
             data = r.json()
+            note_searx_response(data)                              # compteur de recherches Brave (affiché en haut)
             fetched = data.get("results", [])[:SOURCES_MAX]
             results = fetched[:max(4, min(self._wanted, 8))]      # le modèle lit 4 à 8 résultats (contexte limité)
             self._last_query = query
