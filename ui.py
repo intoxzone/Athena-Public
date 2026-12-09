@@ -281,7 +281,14 @@ def main(page: ft.Page):
                 ft.Text(src.get("title") or domain, size=14, weight=ft.FontWeight.W_500, color=TEXT, max_lines=2,
                         overflow=ft.TextOverflow.ELLIPSIS),
             ], spacing=8, tight=True))
-        return ft.Column([card, read_btn], spacing=2, tight=True)
+        via = str(src.get("via") or "").strip()
+        if via:       # moteur(s) de recherche d'où vient la source, à droite du bouton « Lire »
+            footer = ft.Row([read_btn, ft.Text(f"via {via}", size=12, color=TEXT_2, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
+                                               tooltip=f"Trouvé par : {via}")],
+                            spacing=6, width=224, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        else:
+            footer = read_btn
+        return ft.Column([card, footer], spacing=2, tight=True)
 
     def offer_card(number, src):
         """Offre d'emploi : carte pleine largeur (titre, lieu et site, extrait, boutons Ouvrir / Lire)."""

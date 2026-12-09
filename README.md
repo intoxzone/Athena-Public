@@ -30,7 +30,7 @@ Une interface sombre et sobre : l'historique des discussions à gauche, la conve
 
 - **Deux modes** : écrit (clavier, par défaut) et oral (micro). Le micro-interrupteur bascule de l'un à l'autre ; la voix n'est chargée qu'à la première activation du micro.
 - **Réveil par la voix** : dis « Athena », puis ta question. Commandes « stop », « mets-toi en veille », « déconnecte ».
-- **Recherche web** avec sources cliquables sous la réponse (via ta propre instance [SearXNG](https://docs.searxng.org)).
+- **Recherche web** avec sources cliquables sous la réponse (via ta propre instance [SearXNG](https://docs.searxng.org)). Chaque source indique le moteur de recherche qui l'a trouvée (« via Google + Brave »).
 - **Lecture d'une page web** : colle un lien ou clique sur « Lire » sous une source, Athena résume la page.
 - **Mails (lecture seule)** : « résume mes mails ». Le résumé n'est jamais lu à voix haute, seul le nombre de mails non lus l'est.
 - **Agenda Google (lecture seule)** : « j'ai quoi de prévu demain ? ».

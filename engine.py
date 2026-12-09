@@ -205,6 +205,27 @@ def searx_failed_text(failed, with_reason=False):
     return ", ".join(f"{n} ({r})" if (with_reason and r) else n for n, r in failed)
 
 
+ENGINE_LABELS = {"google cse": "Google", "google": "Google", "braveapi": "Brave", "brave": "Brave", "duckduckgo": "DuckDuckGo", "duckduckgo web": "DuckDuckGo",
+                 "bing": "Bing", "wikipedia": "Wikipédia", "wikidata": "Wikidata", "qwant": "Qwant", "yahoo": "Yahoo", "yandex": "Yandex",
+                 "mojeek": "Mojeek", "startpage": "Startpage"}          # noms de moteurs de SearXNG -> noms lisibles
+
+
+def engines_label(names):
+    """« Google + Brave » : les moteurs de recherche qui ont trouvé un résultat (SearXNG les donne dans `engines`, un résultat trouvé par
+    deux moteurs est fusionné). Chaîne vide s'il n'y a rien d'exploitable."""
+    out = []
+    for n in names or []:
+        if not isinstance(n, str) or not n.strip(): continue
+        label = ENGINE_LABELS.get(n.strip().lower(), n.strip()[:30].capitalize())
+        if label not in out: out.append(label)
+    return " + ".join(out[:4])
+
+
+def via_of(res):
+    """Moteur(s) d'un résultat SearXNG (champ `engines`, sinon `engine`), prêt à afficher."""
+    return engines_label((res.get("engines") if isinstance(res, dict) else None) or [res.get("engine") if isinstance(res, dict) else None])
+
+
 def greeting_text():
     """Salutation vocale au démarrage en mode oral : « Salut <prénom> c'est Aténa… » (prénom = [ecoute] prenom de config.toml, facultatif)."""
     return f"Salut {USER_NAME} c'est Aténa. Comment puis-je t'aider ?" if USER_NAME else "Salut, c'est Aténa. Comment puis-je t'aider ?"
@@ -2232,7 +2253,11 @@ class AssistantEngine:
                 if len(self._sources) >= self._wanted: break
                 url = (res.get('url') or '').strip()
                 if url.lower().startswith(("http://", "https://")) and all(s["url"] != url for s in self._sources):
-                    self._sources.append({"title": " ".join(str(res.get('title') or '').split())[:120], "url": url})
+                    src = {"title": " ".join(str(res.get('title') or '').split())[:120], "url": url}
+                    via = via_of(res)                      # quel(s) moteur(s) de recherche ont trouvé ce lien (affiché sur la carte)
+                    if via: src["via"] = via
+                    self._sources.append(src)
+            self._log("[Recherche] moteurs des sources : " + (", ".join(s.get("via", "?") for s in self._sources[:self._wanted]) or "aucune source"))
             return "\n".join(lines)
         except Exception as e:
             return f"Erreur : {e}"
@@ -2583,7 +2608,8 @@ class AssistantEngine:
         text = text.strip() or "Je n'ai pas pu résumer ces résultats."
         first_two = " ".join(_split_sentences(" ".join(text.split()))[:2])         # à voix haute : seulement l'essentiel (les 2 premières phrases)
         return {"title": label, "body": text, "spoken": f"{spoken_label} : {first_two}", "tidy": True,
-                "sources": [{"title": " ".join(str(x.get("title") or x["url"]).split())[:120], "url": x["url"]} for x in results[:3]]}
+                "sources": [dict({"title": " ".join(str(x.get("title") or x["url"]).split())[:120], "url": x["url"]}, **({"via": via_of(x)} if via_of(x) else {}))
+                            for x in results[:3]]}
 
     def _date_fr(self):
         now = datetime.datetime.now()
