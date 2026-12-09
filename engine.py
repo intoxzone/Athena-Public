@@ -10,6 +10,9 @@ import numpy as np
 import requests
 import agenda                                   # Google Agenda en lecture seule (voir agenda.py)
 import veille                                   # veille des nouveaux modèles IA (voir veille.py)
+import calcul                                   # calculs, conversions d'unités et de devises exacts (voir calcul.py)
+import meteo                                    # météo à la demande par le code, sans modèle (voir meteo.py)
+import reminders                                # rappels, minuteurs, réveils locaux (voir reminders.py)
 from kokoro_onnx import Kokoro
 from vosk import Model as VoskModel, KaldiRecognizer, SetLogLevel
 
@@ -85,6 +88,10 @@ DOC_WIKI_HOST = "fr.wikipedia.org"   # Wikipédia interrogée (seul un site *.wi
 DOC_SENTENCES = 18                # longueur d'un exposé quand l'utilisateur n'en demande aucune (en phrases)
 NOTE_MEMORY = True                # mention « réponse de mémoire, non vérifiée » sous les réponses de connaissance faites sans recherche
 NOTE_MEMORY_MIN_WORDS = 25        # ... seulement si la réponse compte au moins ce nombre de mots (pas pour « bonjour », « merci »...)
+REMINDERS_ACTIVE = True           # rappels, minuteurs et réveils (réglage [rappels] actif)
+REMINDER_SOUND = True             # bip quand un rappel sonne (réglage [rappels] son)
+METEO_DIRECT = True               # météo à la demande, écrite par le code d'après Open-Meteo, sans modèle (réglage [outils] meteo_directe)
+CALC_ACTIVE = True                # calculs, conversions d'unités et de devises faits par le code, sans modèle (réglage [outils] calculs)
 MAX_SENTENCES_ORAL = 5            # longueur maximale d'une réponse lue à voix haute (en phrases)
 MAX_SENTENCES_WRITTEN = 8         # longueur maximale d'une réponse écrite (en phrases)
 MAIL_HOURS = 48                  # outil « mails » : on regarde les mails non lus des dernières heures
@@ -368,6 +375,10 @@ _CONFIG_MAP = [
     ("documentaire", "max_caracteres", "DOC_MAX_CHARS",    int,   (1000, 12000)),
     ("documentaire", "wikipedia",    "DOC_WIKI_HOST",      str,   None),
     ("documentaire", "phrases",      "DOC_SENTENCES",      int,   (5, 80)),
+    ("rappels", "actif",             "REMINDERS_ACTIVE",   bool,  None),
+    ("rappels", "son",               "REMINDER_SOUND",     bool,  None),
+    ("outils", "meteo_directe",      "METEO_DIRECT",       bool,  None),
+    ("outils", "calculs",            "CALC_ACTIVE",        bool,  None),
     ("affichage", "mention_memoire", "NOTE_MEMORY",        bool,  None),
     ("affichage", "mention_memoire_mots", "NOTE_MEMORY_MIN_WORDS", int, (1, 500)),
     ("mails",  "heures",            "MAIL_HOURS",         int,   (1, 720)),
@@ -1755,6 +1766,7 @@ class AssistantEngine:
         self._last_sources = []                    # liens de la dernière réponse (pour « lis le premier lien »)
         self._pending_turns = None                 # discussion à restaurer dès que le moteur est démarré (voir restore_history)
         self._doc = None                           # dernier article lu en mode documentaire (pour « développe », « plus long »...)
+        self.reminders = reminders.ReminderStore()  # rappels, minuteurs, réveils (reminders.json)
         self._mail_unread = 0                      # nombre de mails non lus du dernier résumé
         self._mail_data = None                     # mails du dernier résumé sous forme de données (capsules de l'interface)
         self._abort = threading.Event()            # commande « stop » : coupe la voix, la réponse en cours et la routine
@@ -2069,6 +2081,7 @@ class AssistantEngine:
         self.ready.set()
         if self.mode == "oral":            # en mode texte, pas de salutation à voix haute
             self._speak(greeting_text())
+        if REMINDERS_ACTIVE: threading.Thread(target=self._reminder_loop, daemon=True).start()      # surveille les rappels et minuteurs
         threading.Thread(target=self._main_loop, daemon=True).start()
 
     def stop(self):
@@ -2469,8 +2482,9 @@ class AssistantEngine:
                 page_url = None if (routine_req or agenda_period or veille_req) else self._page_request(text)
                 mail_req = not (routine_req or agenda_period or veille_req or page_url) and is_mail_request(text)
                 job_req = not (routine_req or agenda_period or veille_req or page_url or mail_req) and is_job_request(text)
-                doc = None if (routine_req or agenda_period or veille_req or page_url or mail_req or job_req) else self._documentary_request(text)
-                forced = None if (routine_req or agenda_period or veille_req or page_url or mail_req or job_req or doc) else self._forced_query(text)
+                quick = None if (routine_req or agenda_period or veille_req or page_url or mail_req or job_req) else self._quick_tools(text)
+                doc = None if (routine_req or agenda_period or veille_req or page_url or mail_req or job_req or quick is not None) else self._documentary_request(text)
+                forced = None if (routine_req or agenda_period or veille_req or page_url or mail_req or job_req or doc or quick is not None) else self._forced_query(text)
                 if routine_req:
                     self._run_routine()                       # météo, mails, emplois, actualités : chaque partie s'affiche dans son bloc
                     full, tool_calls = "", []                 # rien de plus à afficher ni à garder en mémoire
@@ -2505,6 +2519,8 @@ class AssistantEngine:
                     self._set_status("Réflexion...")
                     full, _ = self._stream_chat(messages)
                     tool_calls = []
+                elif quick is not None:
+                    full, tool_calls = quick, []                         # rappel, calcul ou météo : texte fabriqué par le code
                 elif doc and (doc_text := self._documentary(text, doc)) is not None:
                     full, tool_calls, note = doc_text, [], "doc"       # exposé rédigé d'après l'article lu : le modèle ne répond pas de mémoire
                 elif forced:
@@ -2966,6 +2982,101 @@ class AssistantEngine:
                 "Rédige la réponse d'après cet extrait uniquement.")
         out, _ = self._stream_chat([{"role": "system", "content": self._build_doc_prompt()}, {"role": "user", "content": user}], speak=False)
         return out.strip() or None
+
+    # ------------------------------------------------------------------ rappels, calculs, météo : réponses fabriquées par le code
+    def _say_if_oral(self, spoken):
+        if self.mode == "oral" and spoken: self._say(spoken)
+
+    def _quick_tools(self, text):
+        """Rappels / minuteurs / réveils, calculs et conversions, météo à la demande : réponses fabriquées par le CODE, sans modèle (donc sans
+        invention ni erreur de calcul). Retourne le texte à afficher, ou None si le message n'est aucune de ces demandes."""
+        if REMINDERS_ACTIVE:
+            try:
+                req = reminders.parse_reminder_request(text)
+            except ValueError as e:
+                return f"Je n'ai pas pu régler ce rappel : {e}."
+            if req: return self._reminder_action(req)
+        if CALC_ACTIVE:
+            try:
+                res = calcul.parse_calc_request(text)
+            except calcul.CalcError as e:
+                self._say_if_oral("Je n'ai pas pu faire ce calcul.")
+                return f"Je n'ai pas pu faire ce calcul : {e}."
+            if res:
+                self._log("[Calcul] résultat calculé par le code")
+                self._say_if_oral(res["spoken"])
+                return res["text"]
+        if METEO_DIRECT:
+            wreq = meteo.parse_weather_request(text)
+            if wreq:
+                self._set_status("Recherche de la météo...")
+                try:
+                    res = meteo.weather_answer(wreq, JOB_CITY, ROUTINE_LAT, ROUTINE_LON)
+                except meteo.MeteoError as e:
+                    self._log(f"[Météo] {e}")
+                    self._say_if_oral("Je n'ai pas pu avoir la météo.")
+                    return f"Je n'ai pas pu donner la météo : {e}."
+                self._log("[Météo] réponse écrite par le code (" + ("lieu demandé" if wreq["places"] else "lieu par défaut") + ")")
+                self._say_if_oral(res["spoken"])
+                return res["text"]
+        return None
+
+    def _reminder_action(self, req):
+        """Exécute une demande de rappel (ajout, liste, annulation) et retourne le texte de réponse. Le contenu des rappels n'est JAMAIS écrit
+        dans les logs (seulement le type et le délai)."""
+        act = req["action"]
+        if act == "need_time":
+            msg = ("Pour combien de temps ? Par exemple « minuteur de 10 minutes »." if req["kind"] == "minuteur" else
+                   "Quand veux-tu que je te prévienne ? Par exemple « rappelle-moi dans 20 minutes de … » ou « rappelle-moi demain à 9 h de … ».")
+            self._say_if_oral(msg)
+            return msg
+        if act == "list":
+            text, spoken = reminders.listing(self.reminders.upcoming())
+        elif act == "cancel":
+            gone = self.reminders.cancel(req["scope"], req["kind"])
+            if not gone: text, spoken = "Je n'ai rien à annuler.", "Je n'ai rien à annuler."
+            else:
+                text = "J'ai annulé : " + " ; ".join(i["text"] for i in gone) + "."
+                spoken = f"J'ai annulé {len(gone)} rappel{'s' if len(gone) > 1 else ''}."
+            self._log(f"[Rappels] {len(gone)} annulé(s)")
+        else:
+            try:
+                self.reminders.add(req["kind"], req["due"].timestamp(), req["text"])
+            except ValueError as e:
+                return f"Je n'ai pas pu l'enregistrer : {e}."
+            text, spoken = reminders.confirmation(req)
+            self._log(f"[Rappels] {req['kind']} enregistré pour dans {req['seconds']} s")
+        self._say_if_oral(spoken)
+        return text
+
+    def _alert_sound(self):
+        """Petit bip (trois notes) quand un rappel sonne : marche même en mode écrit, sans charger la voix."""
+        if not REMINDER_SOUND: return
+        try:
+            import winsound
+            for freq in (880, 1175, 880): winsound.Beep(freq, 170)
+        except Exception:
+            pass
+
+    def _fire_reminder(self, item, late_seconds):
+        text, spoken = reminders.fired_text(item, late_seconds)
+        self._log("[Rappels] un rappel arrive à échéance" + (" (manqué)" if late_seconds > 120 else ""))
+        self._alert_sound()
+        if 'on_reminder' in self.callbacks: self.callbacks['on_reminder'](text)
+        if self.mode == "oral" and self.speech: self._say(spoken)
+
+    def _reminder_loop(self):
+        """Surveille les rappels : chaque seconde, ceux arrivés à échéance sonnent (bip, message à l'écran, voix en mode oral)."""
+        while self.running:
+            try:
+                now = time.time()
+                for item in self.reminders.pop_due(now):
+                    self._fire_reminder(item, now - item["due"])
+            except Exception as e:
+                self._log(f"[Rappels] erreur ({type(e).__name__})")
+            for _ in range(10):                    # une seconde, mais on s'arrête vite si Athena se ferme
+                if not self.running: return
+                time.sleep(0.1)
 
     @staticmethod
     def _needs_search(text):

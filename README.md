@@ -34,6 +34,9 @@ Une interface sombre et sobre : l'historique des discussions à gauche, la conve
 - **Lecture d'une page web** : colle un lien ou clique sur « Lire » sous une source, Athena résume la page.
 - **Exposés et biographies d'après Wikipédia** : « fais-moi un exposé sur Charlemagne », « qui est Marie Curie ? », « parle-moi de la photosynthèse ». Athena lit l'article et rédige **uniquement d'après ce texte** au lieu de répondre de mémoire (un petit modèle invente facilement sur les sujets de connaissance). « Développe » ou « en 50 lignes » juste après reprend le même article.
 - **Mention « réponse de mémoire, non vérifiée »** sous les réponses de connaissance faites sans recherche, pour savoir quand se méfier.
+- **Minuteurs, rappels et réveils** : « minuteur de 10 minutes », « rappelle-moi dans une heure d'appeler Paul », « rappelle-moi demain à 9 h de… », « réveille-moi à 7 h 30 », « quels sont mes rappels ? », « annule le minuteur ». Tout est local ; quand un rappel sonne : bip, message à l'écran, fenêtre passée devant et voix si le micro est allumé (Athena doit être ouverte).
+- **Météo à la demande** : « quel temps demain à Lyon ? », « va-t-il pleuvoir ce week-end ? », « faut-il un parapluie ce soir ? » (Open-Meteo). C'est le code qui écrit la réponse, sans modèle donc sans invention.
+- **Calculs, conversions et devises exacts** : « combien font 17 % de 240 ? », « 5 miles en km », « 80 dollars en euros » (taux de la Banque centrale européenne), TVA et réductions. Fait par le code : un petit modèle calcule mal.
 - **Mails (lecture seule)** : « résume mes mails ». Le résumé n'est jamais lu à voix haute, seul le nombre de mails non lus l'est.
 - **Agenda Google (lecture seule)** : « j'ai quoi de prévu demain ? ».
 - **Offres d'emploi** : « cherche des offres de cariste » (recherche web, ou API France Travail si tu y as accès).
@@ -175,6 +178,9 @@ L'autorisation est gardée dans `agenda_token.json`, un fichier **secret** que G
 | `agenda.py`, `connecter_agenda.py` | Google Agenda (OAuth, lecture seule) |
 | `veille.py` | « News IA » |
 | `history.py` | historique des discussions |
+| `reminders.py` | minuteurs, rappels et réveils |
+| `meteo.py` | météo à la demande (Open-Meteo) |
+| `calcul.py` | calculs, conversions d'unités et de devises |
 | `logs.py` | horodatage de la console |
 | `Athena.pyw` | lanceur sans console |
 

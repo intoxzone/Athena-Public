@@ -762,6 +762,17 @@ def main(page: ft.Page):
         apply_layout()
         page.update()
 
+    def bring_to_front():
+        """Rappel qui sonne : la fenêtre est restaurée si elle est réduite, puis passée devant (sans jamais planter l'interface)."""
+        async def go():
+            try:
+                page.window.minimized = False
+                await page.window.to_front()
+                page.update()
+            except Exception as ex:
+                print(f"[UI] mise au premier plan impossible : {ex}")
+        page.run_task(go)
+
     # ------------------------------------------------------------------ messages venant du moteur
     def handle_ui_message(msg_type, data):
         nonlocal assistant, current_turn, pending_sources, pending_actions, pending_agenda, pending_mails, pending_veille, pending_note, mic_on, conv_id, last_question, turn_private, routine_active
@@ -819,6 +830,10 @@ def main(page: ft.Page):
             set_veille_badge(state=data)
         elif msg_type == "mails":
             pending_mails = data if mails_ok(data) else None           # données des mails (capsules)
+        elif msg_type == "reminder":
+            show_chat()          # un rappel arrive : il s'affiche dans la conversation (jamais enregistré dans l'historique), la fenêtre passe devant
+            chat_list.controls.append(ai_block(str(data)[:500]))
+            bring_to_front()
         elif msg_type == "note":
             pending_note = data if data in NOTE_TEXTS else None        # liste blanche : seules les mentions connues s'affichent
         elif msg_type == "private":
@@ -888,6 +903,7 @@ def main(page: ft.Page):
                  "on_mode": lambda mode: ui_queue.put(("mode", mode)),
                  "on_private": lambda: ui_queue.put(("private", "")),
                  "on_note": lambda kind: ui_queue.put(("note", kind)),
+                 "on_reminder": lambda text: ui_queue.put(("reminder", text)),
                  "on_routine": lambda active: ui_queue.put(("routine", bool(active))),
                  "on_action": lambda name: ui_queue.put(("action", name)), "on_agenda": lambda data: ui_queue.put(("agenda", data)), "on_mails": lambda data: ui_queue.put(("mails", data)), "on_veille": lambda data: ui_queue.put(("veille", data)),
                  "on_quit": lambda: ui_queue.put(("quit", "")),

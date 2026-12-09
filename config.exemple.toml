@@ -94,6 +94,9 @@ mots_cles = [
 page_max_caracteres = 3000   # texte de la page transmis au modèle (plus grand = plus de contexte utilisé : reste sous ~6000)
 page_delai          = 10     # secondes max pour joindre le site
 page_taille_max_ko  = 1500   # taille maximale téléchargée (Ko)
+# Réponses écrites par le CODE, sans passer par le modèle (donc sans invention ni erreur de calcul) :
+meteo_directe       = true   # « quel temps demain à Paris ? », « va-t-il pleuvoir ce week-end ? » (Open-Meteo ; sans lieu dit : ta ville de [routine])
+calculs             = true   # « combien font 17 % de 240 ? », « 5 miles en km », « 80 dollars en euros » (devises : taux de la BCE, API Frankfurter)
 
 [historique]
 # Historique des discussions (history.json, texte clair sur ton PC, supprimé après 3 jours sans activité sauf discussions épinglées).
@@ -103,6 +106,14 @@ page_taille_max_ko  = 1500   # taille maximale téléchargée (Ko)
 #   true           = oui : objets et expéditeurs des mails, rendez-vous de l'agenda et résumés écrits sont gardés dans history.json
 # Passer de true à false EFFACE aussi ce qui avait déjà été gardé. Dans tous les cas, ces échanges ne sont jamais redonnés au modèle.
 garder_prive = false
+
+[rappels]
+# Minuteurs, rappels et réveils, entièrement locaux : « minuteur de 10 minutes », « rappelle-moi dans une heure d'appeler Paul »,
+# « rappelle-moi demain à 9 h de ... », « réveille-moi à 7 h 30 », « quels sont mes rappels ? », « annule le minuteur ».
+# Ils sont gardés dans reminders.json (texte clair, ignoré par Git) et sonnent même si Athena a été fermée puis rouverte (rappel « manqué »).
+# Quand un rappel sonne : bip, message à l'écran, fenêtre passée devant, et voix si le micro est allumé. Athena doit être OUVERTE pour qu'il sonne.
+actif = true
+son   = true                         # bip (trois notes) quand un rappel sonne
 
 [documentaire]
 # Mode « documentaire » : pour un exposé, une biographie, « qui est X ? », « parle-moi de… », Athena cherche l'article Wikipédia, le LIT, et rédige

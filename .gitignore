@@ -38,3 +38,8 @@ Private/
 # Ce que la veille IA a deja montre (personnel)
 veille_vue.json
 veille_vue.json.tmp
+
+# Rappels, minuteurs et reveils (texte clair, personnel)
+reminders.json
+reminders.json.tmp
+reminders.json.bad
