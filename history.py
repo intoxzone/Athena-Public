@@ -25,7 +25,7 @@ _SOURCE_KEYS = ("title", "url", "kind", "subtitle", "snippet", "via")        # v
 MAX_EXTRA = 150000           # taille maximale (en caractères JSON) des données d'affichage gardées par échange
 _ACTIONS = ("thunderbird", "agenda_connect")      # boutons d'action connus (liste blanche)
 _EXTRA_DICTS = ("agenda", "mails", "veille")      # données d'affichage : capsules agenda, capsules mails, cartes News IA
-_NOTES = ("memoire", "doc")                       # mentions sous une réponse : « de mémoire, non vérifiée » / « d'après Wikipédia »
+_NOTES = ("memoire", "doc", "pdf")                     # mentions sous une réponse : « de mémoire, non vérifiée » / « d'après Wikipédia »
 
 
 def is_private(turn):

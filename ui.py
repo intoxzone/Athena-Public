@@ -40,7 +40,8 @@ ACTIVE_STATUS   = ("Écoute", "Transcription", "Réflexion", "Recherche", "Charg
 THINKING_STATUS = ("Réflexion", "Recherche", "Lecture", "Routine")
 BRAVE_MIN_WIDTH = 960       # largeur (à droite de la barre latérale) à partir de laquelle l'encart Brave a la place d'être affiché dans l'en-tête
 NOTE_TEXTS = {"memoire": "Réponse de mémoire, non vérifiée : elle peut contenir des erreurs.",      # mention sous une réponse
-              "doc": "Rédigé d'après un extrait de Wikipédia (source ci-dessous)."}
+              "doc": "Rédigé d'après un extrait de Wikipédia (source ci-dessous).",
+              "pdf": "Rédigé d'après le PDF joint : vérifie les chiffres et les dates sur le document."}
 
 
 def main(page: ft.Page):
@@ -58,8 +59,10 @@ def main(page: ft.Page):
 
     clipboard = ft.Clipboard()          # service du presse-papiers (bouton « Copier »)
     url_launcher = ft.UrlLauncher()     # ouvre les liens des sources dans le navigateur
+    file_picker = ft.FilePicker()       # sélecteur de fichiers (bouton « Joindre un PDF »)
     page.services.append(clipboard)
     page.services.append(url_launcher)
+    page.services.append(file_picker)   # sélecteur de fichiers du bouton « Joindre un PDF »
 
     assistant = None                    # le moteur, tant qu'il tourne
     mic_on = False                      # micro éteint (mode écrit) par défaut ; allumé = mode oral
@@ -101,14 +104,26 @@ def main(page: ft.Page):
     send_btn = ft.Container(width=48, height=48, border_radius=24, alignment=ft.Alignment.CENTER, ink=True,
                             tooltip="Envoyer")
     hint = ft.Text("", size=13, color=TEXT_2, text_align=ft.TextAlign.CENTER)
+    # --- PDF joint : bouton trombone (choix du fichier) + pastille « nom · pages » au-dessus de la saisie, avec une croix pour le fermer
+    attach_btn = ft.Container(width=48, height=48, border_radius=24, alignment=ft.Alignment.CENTER, ink=True, bgcolor=SURFACE_2,
+                              tooltip="Joindre un PDF : Athena le lit et répond à tes questions dessus (il reste sur ton PC)",
+                              content=ft.Icon(ft.Icons.ATTACH_FILE, size=22, color="#C3C7CD"))
+    pdf_name = ft.Text("", size=13, color=TEXT, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True)
+    pdf_detail = ft.Text("", size=12, color=TEXT_2)
+    pdf_close = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, icon_color=TEXT_2, tooltip="Fermer le PDF")
+    pdf_chip = ft.Container(visible=False, width=CONTENT_W, bgcolor=SURFACE, border=ft.Border.all(1, ACCENT), border_radius=16,
+                            padding=ft.Padding.only(left=14, right=4, top=2, bottom=2),
+                            content=ft.Row([ft.Icon(ft.Icons.PICTURE_AS_PDF, size=18, color=ACCENT), pdf_name, pdf_detail, pdf_close],
+                                           spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+    pdf_state = {"name": None}                          # PDF actuellement joint (None = aucun)
     input_bar = ft.Container(width=CONTENT_W, bgcolor=SURFACE, border=ft.Border.all(1, BORDER), border_radius=32, padding=8,
-                             content=ft.Row([mic_btn, text_input, send_btn], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+                             content=ft.Row([attach_btn, mic_btn, text_input, send_btn], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
     stop_btn = ft.Container(visible=False, ink=True, border_radius=20, bgcolor=SURFACE, border=ft.Border.all(1, ACCENT),
                             padding=ft.Padding.symmetric(horizontal=18, vertical=8), tooltip="Couper la voix et arrêter la routine (ou tape « stop », ou dis « stop » entre deux parties)",
                             content=ft.Row([ft.Icon(ft.Icons.STOP_CIRCLE_OUTLINED, size=20, color=ACCENT),
                                             ft.Text("Stop", size=14, weight=ft.FontWeight.W_600, color=TEXT)], spacing=8, tight=True))
     footer = ft.Container(alignment=ft.Alignment.CENTER, padding=ft.Padding.only(left=24, right=24, top=8, bottom=18),
-                          content=ft.Column([stop_btn, input_bar, hint], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, tight=True))
+                          content=ft.Column([stop_btn, pdf_chip, input_bar, hint], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, tight=True))
 
     # ------------------------------------------------------------------ en-tête
     status_dot = ft.Container(width=8, height=8, border_radius=4, bgcolor=DOT_OFF)
@@ -271,6 +286,30 @@ def main(page: ft.Page):
                           else "Micro allumé · Athena est arrêtée : clique sur « Relancer »")
         else:
             hint.value = "Micro éteint · mode écrit"
+
+    def pdf_info_ok(info):
+        """Forme attendue d'un message « document » du moteur : None, {"error": str} ou {"name": str, "pages": int, ...}."""
+        if info is None:
+            return True
+        if not isinstance(info, dict):
+            return False
+        if "error" in info:
+            return isinstance(info["error"], str)
+        return isinstance(info.get("name"), str) and isinstance(info.get("pages"), int)
+
+    def refresh_pdf(info):
+        """Affiche (ou retire) la pastille du PDF joint."""
+        if info and "name" in info:
+            pdf_state["name"] = info["name"]
+            pdf_name.value = info["name"][:80]
+            pages = info["pages"]
+            pdf_detail.value = f"{pages} page{'s' if pages > 1 else ''}"
+            pdf_chip.visible = True
+            text_input.hint_text = "Pose une question sur le PDF, ou écris « résume »…"
+        else:
+            pdf_state["name"] = None
+            pdf_chip.visible = False
+            text_input.hint_text = "Écris ta question…"
 
     def refresh_welcome():
         if assistant:
@@ -799,6 +838,7 @@ def main(page: ft.Page):
         side = max(24, (avail - cw) // 2)                                      # marge de chaque côté : la colonne reste centrée
         chat_list.padding = ft.Padding.only(left=side, right=side, top=36, bottom=24)
         input_bar.width = cw
+        pdf_chip.width = cw
 
     def on_resize(e):
         apply_layout()
@@ -888,6 +928,14 @@ def main(page: ft.Page):
             show_chat()          # un rappel arrive : il s'affiche dans la conversation (jamais enregistré dans l'historique), la fenêtre passe devant
             chat_list.controls.append(ai_block(str(data)[:500]))
             bring_to_front()
+        elif msg_type == "document":
+            if pdf_info_ok(data):
+                if isinstance(data, dict) and "error" in data:
+                    flash_hint(data["error"][:160])                  # PDF refusé : on le dit dans la ligne d'aide
+                else:
+                    refresh_pdf(data)
+                    if data and data.get("warn"):
+                        flash_hint(str(data["warn"])[:160])
         elif msg_type == "note":
             pending_note = data if data in NOTE_TEXTS else None        # liste blanche : seules les mentions connues s'affichent
         elif msg_type == "private":
@@ -924,6 +972,7 @@ def main(page: ft.Page):
             stop_btn.visible = False
             last_question, turn_private = None, False
             assistant = None
+            refresh_pdf(None)
             set_run_button("off")
             set_status("Hors ligne")
             refresh_hint()
@@ -959,6 +1008,7 @@ def main(page: ft.Page):
                  "on_note": lambda kind: ui_queue.put(("note", kind)),
                  "on_reminder": lambda text: ui_queue.put(("reminder", text)),
                  "on_usage": lambda info: ui_queue.put(("usage", info)),
+                 "on_document": lambda info: ui_queue.put(("document", info)),
                  "on_routine": lambda active: ui_queue.put(("routine", bool(active))),
                  "on_action": lambda name: ui_queue.put(("action", name)), "on_agenda": lambda data: ui_queue.put(("agenda", data)), "on_mails": lambda data: ui_queue.put(("mails", data)), "on_veille": lambda data: ui_queue.put(("veille", data)),
                  "on_quit": lambda: ui_queue.put(("quit", "")),
@@ -1122,6 +1172,25 @@ def main(page: ft.Page):
             page.update()
         await text_input.focus()
 
+    async def attach_click(e):
+        """Trombone : choisit un PDF, le moteur le lit dans un thread (rien n'est envoyé sur Internet)."""
+        if not assistant:
+            await flash_hint_async("Athena est arrêtée : clique sur « Relancer ».")
+            return
+        files = await file_picker.pick_files(dialog_title="Choisir un PDF", file_type=ft.FilePickerFileType.CUSTOM,
+                                             allowed_extensions=["pdf"], allow_multiple=False)
+        if files and getattr(files[0], "path", None):
+            threading.Thread(target=assistant.attach_pdf, args=(files[0].path,), daemon=True).start()
+
+    def close_pdf(e):
+        if assistant:
+            threading.Thread(target=assistant.detach_pdf, daemon=True).start()
+        else:
+            refresh_pdf(None)
+            page.update()
+
+    attach_btn.on_click = attach_click
+    pdf_close.on_click = close_pdf
     mic_btn.on_click = toggle_mic
     send_btn.on_click = send_typed_message
     text_input.on_submit = send_typed_message

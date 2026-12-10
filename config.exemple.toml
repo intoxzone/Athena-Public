@@ -258,6 +258,17 @@ max_evenements = 80      # événements listés au maximum à l'écran
 mots_parasites        = ["hmm", "hum", "mm", "ah", "oh", "euh", "pff"]
 phrases_hallucination = ["sous titres", "amara", "merci d avoir", "abonnez"]
 
+[pdf]
+# Lecture d'un PDF joint (bouton trombone à gauche de la saisie). Le fichier reste sur ton PC : rien n'est envoyé sur Internet.
+# Athena n'a qu'une petite fenêtre de lecture : un PDF long est lu par morceaux (résumé morceau par morceau, puis synthèse), ce qui prend
+# de la place en temps (environ 25 s pour 5 pages, 1 min 30 pour 30 pages). Pour une question précise, seuls les passages utiles sont lus.
+# Les PDF scannés (images, sans texte) ne sont pas lisibles.
+actif          = true
+taille_max_mo  = 20      # taille maximale du fichier, en Mo
+pages_max      = 200     # nombre maximal de pages lues
+taille_morceau = 7000    # caractères lus d'un coup par le modèle (reste sous ~8000 : la fenêtre du modèle est limitée)
+nb_passages    = 4       # passages donnés au modèle pour répondre à une question sur le PDF
+
 # -------------------------------------------------------------------------------------
 #  Profils de volume. Le micro et la sortie se choisissent dans l'interface (fenêtre « Audio »,
 #  réglages ⚙). Quand le nom du micro choisi contient input_kw, Athena applique les volumes du
