@@ -217,7 +217,14 @@ def main(page: ft.Page):
         share = used / limit
         brave_count.value = f"{used} / {limit}"
         brave_dot.bgcolor = VEILLE_FIT_COLORS["no"] if share >= 1 else ACCENT if share >= 0.8 else TEXT_2
-        brave_detail.value = "quota atteint ?" if share >= 1 else "quota bientôt atteint" if share >= 0.8 else "recherches ce mois-ci"
+        official = info.get("source") == "brave"
+        brave_detail.value = ("quota atteint" if official else "quota atteint ?") if share >= 1 else "quota bientôt atteint" if share >= 0.8 else (
+            "requêtes ce mois-ci" if official else "recherches ce mois-ci")
+        brave_box.tooltip = (
+            "Requêtes comptées par Brave lui-même ce mois-ci, tous usages confondus (Athena, Open WebUI…) ; Brave met ses chiffres à jour avec 5 à 10 minutes de retard. "
+            if official else
+            "Recherches faites par Athena avec l'API Brave ce mois-ci. Les autres usages de ton SearXNG (Open WebUI…) ne sont pas comptés "
+            "(pour les voir : clé d'administration Brave dans ATHENA_BRAVE_ADMIN_KEY). ") + "Le quota gratuit est d'environ 1 000 par mois (masquable dans ⚙)."
 
     # ------------------------------------------------------------------ fenêtre « Audio » (choix du micro et de la sortie)
     dd_in = ft.Dropdown(label="Micro", width=412, text_size=14, border=ft.OutlineInputBorder(side=ft.BorderSide(1, BORDER)))

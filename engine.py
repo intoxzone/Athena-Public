@@ -92,6 +92,9 @@ NOTE_MEMORY_MIN_WORDS = 25        # ... seulement si la réponse compte au moins
 BRAVE_COUNTER = True              # compter les recherches faites avec l'API Brave et les afficher en haut (réglage [affichage] compteur_brave)
 BRAVE_QUOTA = 1000                # quota gratuit mensuel de Brave (environ 1 000 recherches ; réglage [recherche] quota_brave)
 BRAVE_QUOTA_ENGINE = "braveapi"   # nom, dans SearXNG, du moteur qui consomme ce quota (réglage [recherche] moteur_quota)
+BRAVE_OFFICIAL = True             # lire l'usage chez Brave lui-même (API d'administration) si la clé existe (réglage [recherche] compteur_officiel)
+BRAVE_OFFICIAL_EVERY = 600        # secondes entre deux lectures chez Brave (réglage [recherche] intervalle_compteur ; Brave a 5 à 10 min de retard)
+BRAVE_ADMIN_KEY_ENV = "ATHENA_BRAVE_ADMIN_KEY"     # variable d'environnement qui contient la clé d'administration Brave (droit usage:read), jamais dans un fichier
 REMINDERS_ACTIVE = True           # rappels, minuteurs et réveils (réglage [rappels] actif)
 REMINDER_SOUND = True             # bip quand un rappel sonne (réglage [rappels] son)
 METEO_DIRECT = True               # météo à la demande, écrite par le code d'après Open-Meteo, sans modèle (réglage [outils] meteo_directe)
@@ -227,9 +230,25 @@ def usage_store():
     return _usage
 
 
+_official = {"used": None, "month": None}      # dernière lecture chez Brave (API d'administration) : requêtes du mois, mois (AAAA-MM)
+_official_lock = threading.Lock()
+
+
+def set_official_usage(used, month):
+    with _official_lock:
+        _official["used"], _official["month"] = used, month
+
+
 def usage_info():
-    """{"used", "limit", "month"} : recherches Brave faites par Athena ce mois-ci, quota mensuel, mois (AAAA-MM)."""
-    return {"used": usage_store().brave_count(), "limit": BRAVE_QUOTA, "month": usage_mod.current_month()}
+    """{"used", "limit", "month", "source"} : recherches Brave de ce mois-ci, quota mensuel, mois (AAAA-MM).
+    `source` = « brave » si le chiffre vient de Brave lui-même (tous les usages), « athena » si c'est le comptage local (Athena seule).
+    On affiche le plus grand des deux : Brave a 5 à 10 minutes de retard, jamais moins que ce qu'Athena sait avoir fait."""
+    local, month = usage_store().brave_count(), usage_mod.current_month()
+    with _official_lock:
+        off = _official["used"] if (_official["month"] == month and isinstance(_official["used"], int)) else None
+    if off is not None and off >= local:
+        return {"used": off, "limit": BRAVE_QUOTA, "month": month, "source": "brave"}
+    return {"used": local, "limit": BRAVE_QUOTA, "month": month, "source": "athena"}
 
 
 def _quota_engine_queried(data, name):
@@ -419,6 +438,8 @@ _CONFIG_MAP = [
     ("affichage", "compteur_brave",  "BRAVE_COUNTER",      bool,  None),
     ("recherche", "quota_brave",     "BRAVE_QUOTA",        int,   (1, 10000000)),
     ("recherche", "moteur_quota",    "BRAVE_QUOTA_ENGINE", str,   None),
+    ("recherche", "compteur_officiel", "BRAVE_OFFICIAL",    bool,  None),
+    ("recherche", "intervalle_compteur", "BRAVE_OFFICIAL_EVERY", int, (300, 86400)),
     ("rappels", "actif",             "REMINDERS_ACTIVE",   bool,  None),
     ("rappels", "son",               "REMINDER_SOUND",     bool,  None),
     ("outils", "meteo_directe",      "METEO_DIRECT",       bool,  None),
@@ -1845,7 +1866,9 @@ class AssistantEngine:
         self._doc = None                           # dernier article lu en mode documentaire (pour « développe », « plus long »...)
         self.reminders = reminders.ReminderStore()  # rappels, minuteurs, réveils (reminders.json)
         global _USAGE_NOTIFY
-        _USAGE_NOTIFY = self._emit_usage            # chaque recherche Brave comptée met à jour le compteur de l'interface
+        _USAGE_NOTIFY = self._usage_notify          # chaque recherche Brave comptée met à jour le compteur de l'interface
+        self._usage_soon = 0.0                     # heure à laquelle relire Brave après une recherche d'Athena (ses chiffres ont 5 à 10 min de retard)
+        self._usage_error = ""                     # dernière erreur de lecture chez Brave déjà écrite dans le journal (pour ne pas la répéter)
         self._mail_unread = 0                      # nombre de mails non lus du dernier résumé
         self._mail_data = None                     # mails du dernier résumé sous forme de données (capsules de l'interface)
         self._abort = threading.Event()            # commande « stop » : coupe la voix, la réponse en cours et la routine
@@ -1911,6 +1934,46 @@ class AssistantEngine:
         if BRAVE_COUNTER and 'on_usage' in self.callbacks:
             try: self.callbacks['on_usage'](usage_info())
             except Exception: pass
+
+    def _usage_notify(self):
+        """Une recherche Brave vient d'être comptée par Athena : mise à jour immédiate, et relecture chez Brave dans ~6 minutes."""
+        self._usage_soon = time.time() + 360
+        self._emit_usage()
+
+    def _brave_usage_loop(self, key):
+        """Lit chez Brave (API d'administration, lecture seule) le nombre de requêtes du mois : au démarrage, toutes les
+        `BRAVE_OFFICIAL_EVERY` secondes, et ~6 minutes après une recherche d'Athena. En cas d'erreur le comptage local reste affiché
+        (journal : une ligne par type d'erreur, jamais la clé). Clé refusée : on arrête."""
+        next_at, last_call = 0.0, 0.0
+        while self.running:
+            now = time.time()
+            due = now >= next_at or (self._usage_soon and now >= self._usage_soon)
+            if due and now - last_call >= 60:                 # Brave limite /usage à 6 appels par minute : on reste très en dessous
+                self._usage_soon, last_call = 0.0, now
+                try:
+                    used, refreshed = usage_mod.fetch_brave_month(key)
+                    month = usage_mod.current_month()
+                    before = usage_info()
+                    set_official_usage(used, month)
+                    if self._usage_error:
+                        self._log("[Quota] lecture chez Brave rétablie.")
+                        self._usage_error = ""
+                    if before.get("source") != "brave" or before.get("used") != used:
+                        self._log(f"[Quota] Brave (officiel) : {used} requête(s) ce mois-ci (données de {refreshed[11:16] or '?'} UTC)")
+                    self._emit_usage()
+                    next_at = now + BRAVE_OFFICIAL_EVERY
+                except usage_mod.BraveUsageError as e:
+                    if str(e) != self._usage_error:
+                        self._usage_error = str(e)
+                        self._log(f"[Quota] lecture chez Brave impossible : {e}. Le comptage d'Athena reste affiché.")
+                    if e.fatal: return
+                    next_at = now + (e.retry_after or BRAVE_OFFICIAL_EVERY)
+                except Exception as e:
+                    self._log(f"[Quota] lecture chez Brave impossible ({type(e).__name__}).")
+                    next_at = now + BRAVE_OFFICIAL_EVERY
+            for _ in range(10):                                # attente par petits pas : s'arrête vite avec Athena
+                if not self.running: return
+                time.sleep(1)
 
     def _emit_note(self, kind):
         """Mention sous la réponse : « memoire » (réponse de mémoire, non vérifiée) ou « doc » (rédigée d'après un extrait de Wikipédia)."""
@@ -2169,6 +2232,10 @@ class AssistantEngine:
             self._speak(greeting_text())
         self._emit_usage()                 # le compteur Brave s'affiche dès le démarrage (valeur du mois en cours)
         if REMINDERS_ACTIVE: threading.Thread(target=self._reminder_loop, daemon=True).start()      # surveille les rappels et minuteurs
+        if BRAVE_COUNTER and BRAVE_OFFICIAL:                # compteur officiel : seulement si la clé d'administration existe
+            admin_key = get_secret(BRAVE_ADMIN_KEY_ENV)
+            if admin_key: threading.Thread(target=self._brave_usage_loop, args=(admin_key,), daemon=True).start()
+            else: self._log(f"[Quota] pas de clé d'administration Brave ({BRAVE_ADMIN_KEY_ENV}) : seules les recherches d'Athena sont comptées.")
         threading.Thread(target=self._main_loop, daemon=True).start()
 
     def stop(self):

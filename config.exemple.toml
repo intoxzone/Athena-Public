@@ -82,6 +82,8 @@ nb_sources  = 3      # liens « Sources » affichés sous une réponse. Tu peux 
 # Compteur de recherches faites avec l'API Brave (affiché en haut, à côté du compteur de tokens ; réglage [affichage] compteur_brave) :
 quota_brave  = 1000        # quota gratuit mensuel de Brave (environ 1 000 recherches : vérifie ton tableau de bord Brave)
 moteur_quota = "braveapi"  # nom, dans SearXNG, du moteur qui consomme ce quota
+compteur_officiel   = true # lire le nombre de requêtes chez Brave lui-même (API d'administration, lecture seule) si la variable d'environnement ATHENA_BRAVE_ADMIN_KEY existe ; sinon seules les recherches d'Athena sont comptées
+intervalle_compteur = 600  # secondes entre deux lectures chez Brave (minimum 300 ; Brave met ses chiffres à jour avec 5 à 10 minutes de retard)
 # Si la question contient un de ces mots, la recherche web est lancée sans demander au modèle.
 # Tu peux les écrire avec accents et majuscules, c'est normalisé au chargement.
 mots_cles = [
