@@ -92,6 +92,9 @@ NOTE_MEMORY_MIN_WORDS = 25        # ... seulement si la réponse compte au moins
 BRAVE_COUNTER = True              # compter les recherches faites avec l'API Brave et les afficher en haut (réglage [affichage] compteur_brave)
 BRAVE_QUOTA = 1000                # quota gratuit mensuel de Brave (environ 1 000 recherches ; réglage [recherche] quota_brave)
 BRAVE_QUOTA_ENGINE = "braveapi"   # nom, dans SearXNG, du moteur qui consomme ce quota (réglage [recherche] moteur_quota)
+BRAVE_WARN = 900                  # à partir de ce nombre de requêtes ce mois-ci : liseré orange autour de l'encart Brave (réglage [recherche] alerte_brave ; 0 = jamais)
+BRAVE_BLOCK = 995                 # à partir de ce nombre : plus aucune recherche envoyée à Brave (marge pour le retard de ses chiffres ; réglage [recherche] blocage_brave ; 0 = jamais)
+BRAVE_BLOCK_ENGINES = ["google cse"]   # moteurs SearXNG utilisés à la place quand Brave est bloqué (réglage [recherche] moteurs_si_bloque)
 BRAVE_OFFICIAL = True             # lire l'usage chez Brave lui-même (API d'administration) si la clé existe (réglage [recherche] compteur_officiel)
 BRAVE_OFFICIAL_EVERY = 600        # secondes entre deux lectures chez Brave (réglage [recherche] intervalle_compteur ; Brave a 5 à 10 min de retard)
 BRAVE_ADMIN_KEY_ENV = "ATHENA_BRAVE_ADMIN_KEY"     # variable d'environnement qui contient la clé d'administration Brave (droit usage:read), jamais dans un fichier
@@ -246,9 +249,25 @@ def usage_info():
     local, month = usage_store().brave_count(), usage_mod.current_month()
     with _official_lock:
         off = _official["used"] if (_official["month"] == month and isinstance(_official["used"], int)) else None
-    if off is not None and off >= local:
-        return {"used": off, "limit": BRAVE_QUOTA, "month": month, "source": "brave"}
-    return {"used": local, "limit": BRAVE_QUOTA, "month": month, "source": "athena"}
+    used, source = (off, "brave") if (off is not None and off >= local) else (local, "athena")
+    return {"used": used, "limit": BRAVE_QUOTA, "month": month, "source": source, "warn": BRAVE_WARN, "block": BRAVE_BLOCK}
+
+
+def brave_level(used=None):
+    """0 = normal, 1 = alerte (liseré orange, `BRAVE_WARN`), 2 = Brave bloqué (`BRAVE_BLOCK`). Sans compteur affiché on ne sait pas : jamais de blocage."""
+    if not BRAVE_COUNTER: return 0
+    if used is None: used = usage_info()["used"]
+    if BRAVE_BLOCK > 0 and used >= BRAVE_BLOCK: return 2
+    if BRAVE_WARN > 0 and used >= BRAVE_WARN: return 1
+    return 0
+
+
+def searx_extra_params():
+    """Paramètres à ajouter à CHAQUE recherche envoyée à SearXNG : vides en temps normal ; quand le quota Brave est presque atteint
+    (`BRAVE_BLOCK`), `engines` limite la recherche aux moteurs de `BRAVE_BLOCK_ENGINES` (sans Brave : aucune requête n'est consommée)."""
+    if brave_level() < 2: return {}
+    names = [str(n).strip() for n in BRAVE_BLOCK_ENGINES if str(n).strip() and str(n).strip() != BRAVE_QUOTA_ENGINE] or ["google cse"]
+    return {"engines": ",".join(names)}
 
 
 def _quota_engine_queried(data, name):
@@ -266,8 +285,7 @@ def note_searx_response(data):
     """Compte une recherche Brave de plus si cette réponse de SearXNG en a consommé une. Aucune adresse, requête ni résultat n'est enregistré :
     seulement un nombre par mois."""
     if not BRAVE_COUNTER or not _quota_engine_queried(data, BRAVE_QUOTA_ENGINE): return
-    n = usage_store().add_brave()
-    if n in (int(BRAVE_QUOTA * 0.8), BRAVE_QUOTA): print(f"[Recherche] quota Brave : {n} / {BRAVE_QUOTA} recherches ce mois-ci")
+    usage_store().add_brave()
     if _USAGE_NOTIFY:
         try: _USAGE_NOTIFY()
         except Exception: pass
@@ -438,6 +456,9 @@ _CONFIG_MAP = [
     ("affichage", "compteur_brave",  "BRAVE_COUNTER",      bool,  None),
     ("recherche", "quota_brave",     "BRAVE_QUOTA",        int,   (1, 10000000)),
     ("recherche", "moteur_quota",    "BRAVE_QUOTA_ENGINE", str,   None),
+    ("recherche", "alerte_brave",    "BRAVE_WARN",         int,   (0, 10000000)),
+    ("recherche", "blocage_brave",   "BRAVE_BLOCK",        int,   (0, 10000000)),
+    ("recherche", "moteurs_si_bloque", "BRAVE_BLOCK_ENGINES", list, None),
     ("recherche", "compteur_officiel", "BRAVE_OFFICIAL",    bool,  None),
     ("recherche", "intervalle_compteur", "BRAVE_OFFICIAL_EVERY", int, (300, 86400)),
     ("rappels", "actif",             "REMINDERS_ACTIVE",   bool,  None),
@@ -1137,7 +1158,7 @@ def search_jobs_web(keywords, city, contract=None, limit=None):
     raw = []
     for page in (1, 2):                                       # une 2e page si la 1re ne suffit pas (le filtre « ville » écarte beaucoup)
         try:
-            r = requests.get(SEARX_URL, params={"q": q, "format": "json", "time_range": "month", "pageno": page}, timeout=10,
+            r = requests.get(SEARX_URL, params={"q": q, "format": "json", "time_range": "month", "pageno": page, **searx_extra_params()}, timeout=10,
                              auth=(searx_user(), password))
             r.raise_for_status()
             data = r.json()
@@ -1282,7 +1303,7 @@ def searx_search(query, limit=6, time_range="day"):
     if not password or not SEARX_URL: raise RoutineError("la recherche web n'est pas configurée (adresse [recherche] url de config.toml ou variable ATHENA_SEARX_PASSWORD absente)")
     failed = []
     for tr in ([time_range, "week"] if time_range else [None]):
-        params = {"q": query, "format": "json", **({"time_range": tr} if tr else {})}
+        params = {"q": query, "format": "json", **({"time_range": tr} if tr else {}), **searx_extra_params()}
         try:
             r = requests.get(SEARX_URL, params=params, timeout=ROUTINE_TIMEOUT + 5, auth=(searx_user(), password))
             r.raise_for_status()
@@ -1931,8 +1952,16 @@ class AssistantEngine:
 
     def _emit_usage(self):
         """Envoie à l'interface le nombre de recherches Brave du mois (compteur en haut, à côté de celui des tokens)."""
-        if BRAVE_COUNTER and 'on_usage' in self.callbacks:
-            try: self.callbacks['on_usage'](usage_info())
+        if not BRAVE_COUNTER: return
+        info = usage_info()
+        level = brave_level(info["used"])
+        if level != getattr(self, "_brave_level", 0):             # franchissement d'un seuil : une ligne dans le journal
+            self._brave_level = level
+            if level == 2: self._log(f"[Quota] Brave : {info['used']} / {BRAVE_QUOTA} requêtes → Brave BLOQUÉ (seuil {BRAVE_BLOCK}) : recherches faites avec « {searx_extra_params().get('engines', '')} » seulement.")
+            elif level == 1: self._log(f"[Quota] Brave : {info['used']} / {BRAVE_QUOTA} requêtes → alerte (seuil {BRAVE_WARN}), blocage à {BRAVE_BLOCK}.")
+            else: self._log(f"[Quota] Brave : {info['used']} / {BRAVE_QUOTA} requêtes → retour à la normale.")
+        if 'on_usage' in self.callbacks:
+            try: self.callbacks['on_usage'](info)
             except Exception: pass
 
     def _usage_notify(self):
@@ -2483,7 +2512,7 @@ class AssistantEngine:
             return "Erreur : la recherche web n'est pas configurée."
         self._search_failed = []
         try:
-            r = requests.get(SEARX_URL, params={"q": query, "format": "json"}, timeout=10, auth=(user, password))
+            r = requests.get(SEARX_URL, params={"q": query, "format": "json", **searx_extra_params()}, timeout=10, auth=(user, password))
             r.raise_for_status()
             data = r.json()
             note_searx_response(data)                              # compteur de recherches Brave (affiché en haut)

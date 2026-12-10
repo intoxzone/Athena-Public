@@ -214,13 +214,22 @@ def main(page: ft.Page):
         brave_box.visible = bool(show_brave and ok and brave_state["avail"] >= BRAVE_MIN_WIDTH)
         if not ok: return
         used, limit = info["used"], info["limit"]
-        share = used / limit
+        def threshold(key, default):                       # seuils envoyés par le moteur (0 = désactivé) ; valeur reçue invalide : seuil par défaut
+            v = info.get(key)
+            return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else default
+        warn, block = threshold("warn", int(limit * 0.9)), threshold("block", 0)
+        level = 2 if (block > 0 and used >= block) else 1 if (warn > 0 and used >= warn) else 0
         brave_count.value = f"{used} / {limit}"
-        brave_dot.bgcolor = VEILLE_FIT_COLORS["no"] if share >= 1 else ACCENT if share >= 0.8 else TEXT_2
+        brave_dot.bgcolor = (VEILLE_FIT_COLORS["no"], ACCENT, TEXT_2)[2 - level]
+        brave_box.border = ft.Border.all(1, (BORDER, ACCENT, VEILLE_FIT_COLORS["no"])[level])      # liseré orange à l'alerte, rouge quand Brave est bloqué
+        brave_box.shadow = (None, ft.BoxShadow(blur_radius=10, color=ft.Colors.with_opacity(0.35, ACCENT)),
+                            ft.BoxShadow(blur_radius=10, color=ft.Colors.with_opacity(0.35, VEILLE_FIT_COLORS["no"])))[level]
         official = info.get("source") == "brave"
-        brave_detail.value = ("quota atteint" if official else "quota atteint ?") if share >= 1 else "quota bientôt atteint" if share >= 0.8 else (
-            "requêtes ce mois-ci" if official else "recherches ce mois-ci")
+        brave_detail.value = ("Brave en pause" if level == 2 else "quota bientôt atteint" if level == 1 else
+                              "requêtes ce mois-ci" if official else "recherches ce mois-ci")
         brave_box.tooltip = (
+            f"Quota presque atteint : Brave est mis en pause à {block} requêtes (les recherches continuent avec les autres moteurs). "
+            if level == 2 else f"Quota bientôt atteint : Brave sera mis en pause à {block} requêtes. " if (level == 1 and block > 0) else "") + (
             "Requêtes comptées par Brave lui-même ce mois-ci, tous usages confondus (Athena, Open WebUI…) ; Brave met ses chiffres à jour avec 5 à 10 minutes de retard. "
             if official else
             "Recherches faites par Athena avec l'API Brave ce mois-ci. Les autres usages de ton SearXNG (Open WebUI…) ne sont pas comptés "
