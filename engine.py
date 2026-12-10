@@ -14,6 +14,7 @@ import calcul                                   # calculs, conversions d'unités
 import meteo                                    # météo à la demande par le code, sans modèle (voir meteo.py)
 import reminders                                # rappels, minuteurs, réveils locaux (voir reminders.py)
 import usage as usage_mod                       # compteur mensuel des recherches Brave (voir usage.py)
+import tavily as tavily_mod                     # recherche web de secours Tavily (voir tavily.py)
 from kokoro_onnx import Kokoro
 from vosk import Model as VoskModel, KaldiRecognizer, SetLogLevel
 
@@ -95,6 +96,9 @@ BRAVE_QUOTA_ENGINE = "braveapi"   # nom, dans SearXNG, du moteur qui consomme ce
 BRAVE_WARN = 900                  # à partir de ce nombre de requêtes ce mois-ci : liseré orange autour de l'encart Brave (réglage [recherche] alerte_brave ; 0 = jamais)
 BRAVE_BLOCK = 995                 # à partir de ce nombre : plus aucune recherche envoyée à Brave (marge pour le retard de ses chiffres ; réglage [recherche] blocage_brave ; 0 = jamais)
 BRAVE_BLOCK_ENGINES = ["google cse"]   # moteurs SearXNG utilisés à la place quand Brave est bloqué (réglage [recherche] moteurs_si_bloque)
+TAVILY_ACTIVE = True              # utiliser Tavily en secours (Brave en pause, SearXNG en panne) si la clé existe (réglage [recherche] tavily)
+TAVILY_RESERVE = 5                # crédits Tavily gardés en réserve : au-delà de (plafond - réserve) on n'appelle plus Tavily (réglage [recherche] tavily_reserve)
+TAVILY_KEY_ENV = "ATHENA_TAVILY_KEY"       # variable d'environnement qui contient la clé Tavily, jamais dans un fichier
 BRAVE_OFFICIAL = True             # lire l'usage chez Brave lui-même (API d'administration) si la clé existe (réglage [recherche] compteur_officiel)
 BRAVE_OFFICIAL_EVERY = 600        # secondes entre deux lectures chez Brave (réglage [recherche] intervalle_compteur ; Brave a 5 à 10 min de retard)
 BRAVE_ADMIN_KEY_ENV = "ATHENA_BRAVE_ADMIN_KEY"     # variable d'environnement qui contient la clé d'administration Brave (droit usage:read), jamais dans un fichier
@@ -270,6 +274,64 @@ def searx_extra_params():
     return {"engines": ",".join(names)}
 
 
+# ------------------------------------------------------------------ Tavily : recherche web de secours
+_tavily = {"off_until": 0.0, "used": None, "limit": None, "checked": 0.0, "error": ""}      # état partagé (crédits du cycle, pause après erreur)
+_tavily_lock = threading.Lock()
+
+
+def _tavily_fail(e):
+    """Une erreur Tavily : on met Tavily en pause un moment (clé refusée 24 h, plafond atteint 1 h, limite de débit : le délai demandé, sinon 5 min) et on l'écrit une fois."""
+    pause = 86400 if e.fatal else 3600 if e.quota else e.retry_after or 300
+    with _tavily_lock:
+        _tavily["off_until"] = time.time() + pause
+        first = _tavily["error"] != str(e)
+        _tavily["error"] = str(e)
+    if first: print(f"[Recherche] {e} : Tavily en pause {pause // 60 if pause >= 120 else pause} {'min' if pause >= 120 else 's'}.")
+
+
+def tavily_refresh_usage():
+    """Lit chez Tavily les crédits utilisés / le plafond du cycle (GET /usage, ne coûte aucun crédit)."""
+    key = get_secret(TAVILY_KEY_ENV) if TAVILY_ACTIVE else None
+    if not key: return False
+    try:
+        used, limit = tavily_mod.usage(key)
+    except tavily_mod.TavilyError as e:
+        _tavily_fail(e)
+        return False
+    with _tavily_lock:
+        _tavily.update(used=used, limit=limit, checked=time.time(), error="")
+    return True
+
+
+def tavily_available():
+    """Tavily est utilisable : activé, clé présente, pas en pause, et des crédits au-dessus de la réserve."""
+    if not TAVILY_ACTIVE or not get_secret(TAVILY_KEY_ENV): return False
+    now = time.time()
+    with _tavily_lock:
+        if _tavily["off_until"] > now: return False
+        stale = now - _tavily["checked"] > 600
+    if stale: tavily_refresh_usage()
+    with _tavily_lock:
+        if _tavily["off_until"] > time.time(): return False
+        used, limit = _tavily["used"], _tavily["limit"]
+    return not (used is not None and limit is not None and used >= limit - TAVILY_RESERVE)
+
+
+def tavily_search(query, time_range=None, limit=8):
+    """Résultats Tavily [{title, url, content, engines}] ou None (indisponible, erreur ou rien trouvé : l'appelant continue sans Tavily)."""
+    if not tavily_available(): return None
+    try:
+        found = tavily_mod.search(get_secret(TAVILY_KEY_ENV), query, max_results=min(max(limit, 1), 20), time_range=time_range)
+    except tavily_mod.TavilyError as e:
+        _tavily_fail(e)
+        return None
+    with _tavily_lock:
+        if _tavily["used"] is not None: _tavily["used"] += 1                   # une recherche « basic » = 1 crédit (relu chez Tavily toutes les 10 min)
+        used, cap = _tavily["used"], _tavily["limit"]
+    print(f"[Recherche] Tavily : {len(found)} résultat(s)" + (f" (crédits du cycle : {used} / {cap})" if used is not None and cap else ""))
+    return found or None
+
+
 def _quota_engine_queried(data, name):
     """Vrai si la réponse de SearXNG montre que le moteur du quota (ex. « braveapi ») a été interrogé : il a donné des résultats, ou il a échoué
     sans être « suspendu » (un moteur suspendu n'a pas été appelé, donc n'a rien consommé)."""
@@ -296,7 +358,7 @@ def searx_failed_text(failed, with_reason=False):
     return ", ".join(f"{n} ({r})" if (with_reason and r) else n for n, r in failed)
 
 
-ENGINE_LABELS = {"google cse": "Google", "google": "Google", "braveapi": "Brave", "brave": "Brave", "duckduckgo": "DuckDuckGo", "duckduckgo web": "DuckDuckGo",
+ENGINE_LABELS = {"google cse": "Google", "google": "Google", "braveapi": "Brave", "brave": "Brave", "tavily": "Tavily", "duckduckgo": "DuckDuckGo", "duckduckgo web": "DuckDuckGo",
                  "bing": "Bing", "wikipedia": "Wikipédia", "wikidata": "Wikidata", "qwant": "Qwant", "yahoo": "Yahoo", "yandex": "Yandex",
                  "mojeek": "Mojeek", "startpage": "Startpage"}          # noms de moteurs de SearXNG -> noms lisibles
 
@@ -456,6 +518,8 @@ _CONFIG_MAP = [
     ("affichage", "compteur_brave",  "BRAVE_COUNTER",      bool,  None),
     ("recherche", "quota_brave",     "BRAVE_QUOTA",        int,   (1, 10000000)),
     ("recherche", "moteur_quota",    "BRAVE_QUOTA_ENGINE", str,   None),
+    ("recherche", "tavily",          "TAVILY_ACTIVE",      bool,  None),
+    ("recherche", "tavily_reserve",  "TAVILY_RESERVE",     int,   (0, 100000)),
     ("recherche", "alerte_brave",    "BRAVE_WARN",         int,   (0, 10000000)),
     ("recherche", "blocage_brave",   "BRAVE_BLOCK",        int,   (0, 10000000)),
     ("recherche", "moteurs_si_bloque", "BRAVE_BLOCK_ENGINES", list, None),
@@ -1302,6 +1366,10 @@ def searx_search(query, limit=6, time_range="day"):
     password = get_secret("ATHENA_SEARX_PASSWORD")
     if not password or not SEARX_URL: raise RoutineError("la recherche web n'est pas configurée (adresse [recherche] url de config.toml ou variable ATHENA_SEARX_PASSWORD absente)")
     failed = []
+    if brave_level() == 2:                                         # Brave en pause : Tavily d'abord (s'il est disponible)
+        for tr in ([time_range, "week"] if time_range else [None]):
+            found = tavily_search(query, time_range=tr, limit=max(limit, 6))
+            if found: return found[:limit]
     for tr in ([time_range, "week"] if time_range else [None]):
         params = {"q": query, "format": "json", **({"time_range": tr} if tr else {}), **searx_extra_params()}
         try:
@@ -1315,6 +1383,9 @@ def searx_search(query, limit=6, time_range="day"):
         if found: return found[:limit]
         failed = searx_failed_engines(data) or failed
     if failed:        # aucun résultat ET des moteurs sans réponse : une panne, pas « rien à signaler »
+        for tr in ([time_range, "week"] if time_range else [None]):                      # Tavily en secours (sauf s'il vient déjà d'être essayé)
+            found = tavily_search(query, time_range=tr, limit=max(limit, 6)) if brave_level() < 2 else None
+            if found: return found[:limit]
         raise RoutineError(f"la recherche web est en panne (moteurs sans réponse : {searx_failed_text(failed)})")
     return []
 
@@ -2261,6 +2332,8 @@ class AssistantEngine:
             self._speak(greeting_text())
         self._emit_usage()                 # le compteur Brave s'affiche dès le démarrage (valeur du mois en cours)
         if REMINDERS_ACTIVE: threading.Thread(target=self._reminder_loop, daemon=True).start()      # surveille les rappels et minuteurs
+        if TAVILY_ACTIVE and get_secret(TAVILY_KEY_ENV):    # crédits Tavily : lus une fois au démarrage (en arrière-plan), puis toutes les 10 min au besoin
+            threading.Thread(target=tavily_refresh_usage, daemon=True).start()
         if BRAVE_COUNTER and BRAVE_OFFICIAL:                # compteur officiel : seulement si la clé d'administration existe
             admin_key = get_secret(BRAVE_ADMIN_KEY_ENV)
             if admin_key: threading.Thread(target=self._brave_usage_loop, args=(admin_key,), daemon=True).start()
@@ -2512,10 +2585,18 @@ class AssistantEngine:
             return "Erreur : la recherche web n'est pas configurée."
         self._search_failed = []
         try:
-            r = requests.get(SEARX_URL, params={"q": query, "format": "json", **searx_extra_params()}, timeout=10, auth=(user, password))
-            r.raise_for_status()
-            data = r.json()
-            note_searx_response(data)                              # compteur de recherches Brave (affiché en haut)
+            data = None
+            if brave_level() == 2:                                 # Brave en pause : Tavily d'abord (s'il est disponible), sinon SearXNG sans Brave
+                found = tavily_search(query, limit=SOURCES_MAX)
+                if found: data = {"results": found}
+            if data is None:
+                r = requests.get(SEARX_URL, params={"q": query, "format": "json", **searx_extra_params()}, timeout=10, auth=(user, password))
+                r.raise_for_status()
+                data = r.json()
+                note_searx_response(data)                          # compteur de recherches Brave (affiché en haut)
+                if not data.get("results") and searx_failed_engines(data):      # SearXNG en panne : Tavily en secours
+                    found = tavily_search(query, limit=SOURCES_MAX)
+                    if found: data = {"results": found}
             fetched = data.get("results", [])[:SOURCES_MAX]
             results = fetched[:max(4, min(self._wanted, 8))]      # le modèle lit 4 à 8 résultats (contexte limité)
             self._last_query = query

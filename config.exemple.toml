@@ -87,6 +87,8 @@ intervalle_compteur = 600  # secondes entre deux lectures chez Brave (minimum 30
 alerte_brave        = 900  # à partir de ce nombre de requêtes ce mois-ci : liseré orange autour de l'encart Brave (0 = jamais)
 blocage_brave       = 995  # à partir de ce nombre : plus aucune recherche envoyée à Brave (marge pour le retard de ses chiffres ; 0 = jamais)
 moteurs_si_bloque   = ["google cse"]   # moteurs SearXNG utilisés à la place quand Brave est bloqué (noms tels que dans SearXNG)
+tavily              = true # recherche de secours Tavily (Brave en pause ou SearXNG en panne), seulement si la variable d'environnement ATHENA_TAVILY_KEY existe
+tavily_reserve      = 5    # crédits Tavily gardés en réserve : on n'appelle plus Tavily au-delà de (plafond - réserve)
 # Si la question contient un de ces mots, la recherche web est lancée sans demander au modèle.
 # Tu peux les écrire avec accents et majuscules, c'est normalisé au chargement.
 mots_cles = [
