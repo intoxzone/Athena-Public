@@ -159,10 +159,13 @@ def describe_due(due, now):
 _LIST_RE = re.compile(r"\b(?:mes|quels sont mes|quel sont mes|liste(?: de)?(?: mes)?|montre(?:-moi)?(?: mes)?|affiche(?:-moi)?(?: mes)?|qu est ce que j ai comme|"
                       r"est ce que j ai (?:des|un|une)|j ai (?:des|un|une)|combien (?:de temps )?reste t il(?: sur)?(?: le| mon)?)\s*(?:rappels?|minuteurs?|alarmes?|reveils?|timers?|minuteries?)\b")
 _CANCEL_RE = re.compile(r"\b(?:annule\w*|supprime\w*|efface\w*|enleve\w*|retire\w*|arrete\w*|stoppe\w*|desactive\w*)\b.*\b(?:rappels?|minuteurs?|alarmes?|reveils?|timers?|minuteries?|tout)\b")
-_TIMER_RE = re.compile(r"\b(?:minuteur|minuterie|timer|compte a rebours)\b")
+_TIMER_RE = re.compile(r"\b(?:minuteurs?|minuteries?|timers?|compte a rebours)\b")      # le pluriel compte : Whisper entend souvent « minuteurs »
 _ALARM_RE = re.compile(r"\b(?:reveil|alarme|reveille moi|reveillez moi)\b")
-_REMIND_RE = re.compile(r"\b(?:rappelle moi|rappelez moi|me rappeler|rappel(?:le)? moi|fais moi un rappel|programme un rappel|mets un rappel|cree un rappel|ajoute un rappel|"
-                        r"n oublie pas de me|prevenir? moi|previens moi)\b")
+_REMIND_RE = re.compile(r"\b(?:rappelle moi|rappelez moi|me rappeler|rappel(?:le)? moi|"
+                        r"(?:fais|fait|mets|met|programme|cree|ajoute|regle|lance)(?: moi)? (?:un|le) rappel|"
+                        r"n oublie pas de me|prevenir? moi|previens moi|"
+                        # formes courtes (la reconnaissance vocale perd souvent le « moi ») : « rappel dans une minute », « rappelle à 18 heures »
+                        r"rappel(?:le|lez)? (?:dans|d ici|demain|apres demain|ce soir|ce matin|cet apres midi|a \d|a \w+ heures?|a midi|a minuit))\b")
 _ADD_VERB = re.compile(r"\b(?:mets|met|lance|lancer|programme|programmer|demarre|demarrer|cree|creer|regle|regler|fais moi|fait moi|peux tu|pouvez vous|ajoute|ajouter)\b")
 
 
@@ -180,16 +183,67 @@ def _label_from(text, spans, kind):
         for i in range(a, min(b, len(chars))): chars[i] = " "
     s = "".join(chars)
     commands = (r"\b(?:rappelle|rappelez)[- ]moi\b|\bme rappeler\b|\bfais[- ]moi un rappel\b|\br[ée]veille[- ]moi\b|\br[ée]veillez[- ]moi\b|"
-                r"\b(?:mets|met|lance|lancer|programme|programmer|d[ée]marre|d[ée]marrer|cr[ée]e|cr[ée]er|r[èée]gle|r[èée]gler|ajoute|ajouter)(?:z)?\b|"
+                r"\b(?:mets|met|lance|lancer|programme|programmer|d[ée]marre|d[ée]marrer|cr[ée]e|cr[ée]er|r[èée]gle|r[èée]gler|ajoute|ajouter)(?:z)?(?:[- ]moi)?\b|"
                 r"\bpeux[- ]tu\b|\bpouvez[- ]vous\b|\bs['’]il (?:te|vous) pla[iî]t\b|\bstp\b|\bsvp\b|\bn['’]oublie pas de me\b|\bpr[ée]viens[- ]moi\b|"
-                r"\b(?:un|une|le|la|ce|mon|ma)\s+(?:rappel|minuteur|minuterie|timer|r[ée]veil|alarme)\b|"
-                r"\b(?:rappel|minuteur|minuterie|timer|r[ée]veil|alarme)\b|\bdans\b|\bd['’]ici\b")
+                r"\b(?:un|une|le|la|ce|mon|ma)\s+(?:rappel|minuteur|minuterie|timer|r[ée]veil|alarme)s?\b|"
+                r"\b(?:rappel|minuteur|minuterie|timer|r[ée]veil|alarme)s?\b|\brappel(?:le|lez)\b(?!\s+(?:moi|-))|\bdans\b|\bd['’]ici\b")
     s = re.sub(commands, " ", s, flags=re.I)
     s = re.sub(r"\s+", " ", s).strip(" ,.;:!?-")
     s = re.sub(r"\s+(?:de|d['’]|dans)$", "", s, flags=re.I)                              # « les pâtes de » (la durée a été retirée)
     s = re.sub(r"^(?:de\s+|d['’]\s?|que\s+|qu['’]\s?|à\s+|afin de\s+" + ("" if kind == "minuteur" else r"|pour\s+(?=\S)") + r")", "", s, flags=re.I)
-    s = re.sub(r"^(?:de|d['’]?|pour|à|un|une)$", "", s, flags=re.I)
+    s = re.sub(r"^(?:(?:mais|ma|mon|et|euh|ben|alors|ok|bon|donc|moi|à|a)\s+)+(?=\S)", "", s, flags=re.I)   # mots parasites en tête (« Mais à rappel… »)
+    s = re.sub(r"^(?:de|d['’]?|pour|à|un|une|mais|ma|mon|et|euh|ben|alors|ok|bon|donc|moi|mais à)$", "", s, flags=re.I)
     return s.strip(" ,.;:!?-")[:140]
+
+
+_TIMER_LIKE = re.compile(r"\b(?:minuteurs?|minuteries?|timers?|compte a rebours|reveils?|alarmes?|rappel\w*)\b")
+_REAL_WORDS = {"minute", "minutes", "minuteur", "minuteurs", "minuterie", "minuteries", "minimum", "minuit", "minutie"}
+
+
+def fix_heard_timer_word(text):
+    """Corrige un « minuteur » mal compris par la reconnaissance vocale (« miniature dans 30 secondes », « miseteur de 1 minute »).
+    Prudent : seulement si le message est court, contient une DURÉE et aucun mot de minuteur / rappel / réveil, et si UN mot
+    ressemble à « minuteur » (≥ 0,70), sans être un vrai mot proche (minute, minimum…), ET s'il est directement suivi de
+    « de / dans / pour… » puis de la durée (« mon moniteur s'éteint dans 5 minutes » reste donc intact). Les mots parasites avant lui
+    (« Mère », « mets-moi ») sont jetés. Sinon le texte est rendu tel quel."""
+    import difflib
+    raw = str(text)
+    words = raw.split()
+    if len(words) > 9 or parse_duration(raw) is None: return raw
+    tn = " ".join(strip_accents(raw.lower()).replace("'", " ").replace("’", " ").replace("-", " ").split())
+    if _TIMER_LIKE.search(tn): return raw
+    best = None
+    for i, w in enumerate(words[:-1]):
+        core = strip_accents(re.sub(r"[^\w]", "", w.lower()))
+        if len(core) < 6 or core in _REAL_WORDS or core.isdigit(): continue
+        nxt = strip_accents(re.sub(r"[^\w]", "", words[i + 1].lower()))
+        if nxt not in ("de", "dans", "pour", "en", "du", "d") and not re.match(r"^d['’]", words[i + 1].lower()): continue
+        if parse_duration(" ".join(words[i + 1:])) is None: continue
+        r = difflib.SequenceMatcher(None, core, "minuteur").ratio()
+        if r >= 0.70 and (best is None or r > best[0]): best = (r, i)
+    if best is None: return _unknown_object_timer(raw.replace("-", " ").split()) or raw
+    return "minuteur " + " ".join(words[best[1] + 1:])
+
+
+_ORDER_VERBS = {"mets", "met", "lance", "regle", "programme", "demarre", "ajoute", "fais"}
+_ARTICLES = {"un", "une", "le", "la", "l"}
+
+
+def _unknown_object_timer(words):
+    """Dernier recours : « Mets un ordre dans une minute » (Whisper a entendu un mot sans rapport à la place de « minuteur »).
+    Forme exigée, et rien d'autre dans la phrase : VERBE [moi] ARTICLE MOT « dans / pour » DURÉE. → « minuteur dans une minute »."""
+    norm = [strip_accents(re.sub(r"[^\w']", "", w.lower())).replace("'", " ").strip() for w in words]
+    i = 0
+    if not norm or norm[0] not in _ORDER_VERBS: return None
+    i = 1
+    if i < len(norm) and norm[i] == "moi": i += 1
+    if i + 2 >= len(norm) or norm[i] not in _ARTICLES: return None
+    noun, prep = norm[i + 1], norm[i + 2]
+    if not (3 <= len(noun) <= 12 and noun.isalpha()) or prep not in ("dans", "pour"): return None
+    tail = " ".join(words[i + 3:]).strip(" .!?,")
+    d = parse_duration(tail)
+    if d is None or d[1][0] != 0 or d[1][1] < len(tail): return None
+    return "minuteur dans " + tail
 
 
 def parse_reminder_request(text, now=None):
@@ -199,6 +253,7 @@ def parse_reminder_request(text, now=None):
     now = now or datetime.datetime.now()
     raw = " ".join(str(text).split())
     if not raw or len(raw) > 300: return None
+    raw = fix_heard_timer_word(raw)
     tn = " ".join(strip_accents(raw.lower()).replace("'", " ").replace("’", " ").replace("-", " ").split())
     tn = re.sub(r"[^\w\s]", " ", tn)
     tn = " ".join(tn.split())
@@ -212,7 +267,7 @@ def parse_reminder_request(text, now=None):
     kind = _kind_of(tn)
     remind = bool(_REMIND_RE.search(tn))
     if kind is None and not remind: return None
-    if kind in ("minuteur", "reveil") and not (_ADD_VERB.search(tn) or re.search(r"\b(?:un|une|le|mon)\s+(?:minuteur|minuterie|timer|reveil|alarme)\b", tn) or parse_duration(raw)):
+    if kind in ("minuteur", "reveil") and not (_ADD_VERB.search(tn) or re.search(r"\b(?:un|une|le|mon)\s+(?:minuteurs?|minuteries?|timers?|reveils?|alarmes?)\b", tn) or parse_duration(raw)):
         return None
     if kind is None: kind = "rappel"
 

@@ -71,7 +71,7 @@ WHISPER_LOG = os.path.join(tempfile.gettempdir(), "athena_whisper_server.log")
 # Amorce : quelques mots et un contexte pour orienter Whisper (noms propres, mots que tu emploies souvent).
 # Mesuré : « nombre Pi » compris à chaque fois au lieu de « nombre de murs ». Ajoute tes propres mots ici
 # (garde un texte court, une ou deux phrases). Mettre "" pour désactiver.
-WHISPER_PROMPT = "Athena, assistante vocale. Questions du quotidien : la météo à Paris, l'actualité, le football, les sciences, l'espace, Mars, le nombre Pi. Emploi : cherche un job, du travail, des offres d'emploi."
+WHISPER_PROMPT = "Athena, assistante vocale. Questions du quotidien : la météo à Paris, l'actualité, le football, les sciences, l'espace, Mars, le nombre Pi. Emploi : cherche un job, du travail, des offres d'emploi. Minuteurs : mets un minuteur de dix minutes, rappelle-moi dans une heure."
 
 # --- ÉTAPE 2 : divers réglages de latence ---
 OLLAMA_EXE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")   # lancé en `serve` si Ollama ne répond pas ("" = jamais)
@@ -1784,6 +1784,37 @@ class UtteranceDetector:
 # =====================================================================================
 #  Moteur
 # =====================================================================================
+def make_chime(notes, sr, tail=0.6, decay=7.0, volume=0.35):
+    """Carillon doux synthétisé : `notes` = [(fréquence en Hz, départ en secondes), ...].
+    Chaque note = un son de cloche (fondamentale + 2 harmoniques faibles), attaque de 8 ms puis extinction
+    progressive (pas de coupure sèche, donc pas de « clic » ni de timbre agressif). Renvoie des int16 mono."""
+    total = max(start for _, start in notes) + tail
+    out = np.zeros(int(sr * total) + 1, dtype=np.float64)
+    for freq, start in notes:
+        n = int(sr * tail)
+        t = np.arange(n) / sr
+        tone = np.sin(2*np.pi*freq*t) + 0.30*np.sin(2*np.pi*freq*2*t) + 0.12*np.sin(2*np.pi*freq*3.01*t)
+        env = np.minimum(t / 0.008, 1.0) * np.exp(-decay * t) * np.minimum((tail - t) / 0.05, 1.0)   # attaque courte, extinction, fondu final
+        i = int(sr * start)
+        out[i:i + n] += tone * env
+    peak = np.max(np.abs(out)) or 1.0
+    return (out / peak * volume * 32767).astype(np.int16)
+
+
+def chime_wav_bytes(samples, sr):
+    """Habille des échantillons int16 mono en fichier WAV (en mémoire), pour winsound.PlaySound."""
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(samples.tobytes())
+    return buf.getvalue()
+
+
+WAKE_CHIME_NOTES = [(659.25, 0.0), (880.0, 0.10)]                      # mi5 puis la5 : « je t'écoute » (court, montant)
+REMINDER_CHIME_NOTES = [(784.0, 0.0), (1046.5, 0.20), (1318.5, 0.40),  # sol5 do6 mi6, deux fois : arpège doux
+                        (784.0, 1.5), (1046.5, 1.70), (1318.5, 1.90)]
+
+
 class AssistantEngine:
     def __init__(self, callbacks):
         self.callbacks = callbacks
@@ -1940,7 +1971,11 @@ class AssistantEngine:
             "s'ils ne contiennent pas la réponse, dis simplement que tu n'as pas trouvé. "
             "Ne dis jamais que tu as fait une recherche, ni que « les résultats montrent » quelque chose, si aucun résultat de recherche ne t'a été fourni "
             "dans ce message : sans résultat, réponds seulement avec ce que tu sais et dis-le clairement. "
-            "L'absence de résultat ne prouve jamais qu'une chose n'existe pas : dis seulement que tu n'as rien trouvé, sans parler de rumeur ni de faux produit."
+            "L'absence de résultat ne prouve jamais qu'une chose n'existe pas : dis seulement que tu n'as rien trouvé, sans parler de rumeur ni de faux produit. "
+            "Tu SAIS lancer des minuteurs, des rappels et des réveils : c'est un programme qui s'en occupe avant que tu répondes. "
+            "Si on te parle d'un minuteur, d'un rappel ou d'un réveil et que tu reçois quand même le message, c'est que la demande a été mal comprise : "
+            "dis seulement « Je n'ai pas bien compris, redis-moi par exemple : minuteur de dix minutes ». "
+            "Ne dis JAMAIS que tu l'as lancé, noté ou programmé, et ne dis JAMAIS que tu ne peux pas le faire."
         )
 
     def _cleanup(self):
@@ -1994,10 +2029,7 @@ class AssistantEngine:
         self.is_speaking.set()
         try:
             time.sleep(0.1)
-            duration = 0.15
-            t = np.linspace(0, duration, int(SAMPLE_RATE * duration), False)
-            beep = (np.concatenate([np.sin(2*np.pi*660*t), np.sin(2*np.pi*990*t)]) * 0.6 * 32767).astype(np.int16)
-            self._play(beep, SAMPLE_RATE)
+            self._play(make_chime(WAKE_CHIME_NOTES, SAMPLE_RATE, tail=0.35, decay=9.0), SAMPLE_RATE)
         except Exception as e:
             self._log(f"[Beep] {e}")
         finally:
@@ -3106,13 +3138,38 @@ class AssistantEngine:
         return text
 
     def _alert_sound(self):
-        """Petit bip (trois notes) quand un rappel sonne : marche même en mode écrit, sans charger la voix."""
+        """Carillon doux (arpège de trois notes, deux fois) quand un rappel sonne : marche même en mode écrit, sans charger la voix."""
         if not REMINDER_SOUND: return
+        sr = 44100
+        samples = make_chime(REMINDER_CHIME_NOTES, sr, tail=1.0, decay=5.0, volume=0.35)
+        self._wait_speech()                                   # ne coupe pas une phrase en cours
+        self.is_speaking.set()                                # le micro n'entend pas le carillon
         try:
-            import winsound
-            for freq in (880, 1175, 880): winsound.Beep(freq, 170)
-        except Exception:
-            pass
+            device = self._alert_output_device()
+            try:
+                sd.play(samples, sr, device=device)           # la sortie choisie dans Athena (sinon défaut de Windows)
+            except sd.PortAudioError as e:
+                self._log(f"[Audio] sortie {device} indisponible pour le carillon ({e}), défaut de Windows utilisé.")
+                sd.play(samples, sr)
+            sd.wait()
+        except Exception as e:
+            self._log(f"[Rappels] carillon via la sortie d'Athena impossible ({e}), secours Windows.")
+            try:
+                import winsound
+                winsound.PlaySound(chime_wav_bytes(samples, sr), winsound.SND_MEMORY)
+            except Exception:
+                pass
+        finally:
+            self.is_speaking.clear()
+
+    def _alert_output_device(self):
+        """Numéro de la sortie choisie dans Athena : celle du micro allumé (set_audio_devices), sinon celle mémorisée dans
+        prefs.json (en mode écrit, la voix n'est pas chargée et set_audio_devices n'a pas encore été appelé). None = défaut de Windows."""
+        if self.output_device is not None: return self.output_device
+        name = (load_prefs().get("audio") or {}).get("output")
+        if not name: return None
+        try: return self._find_device(sd.query_devices(), name, "max_output_channels")
+        except Exception: return None
 
     def _fire_reminder(self, item, late_seconds):
         text, spoken = reminders.fired_text(item, late_seconds)

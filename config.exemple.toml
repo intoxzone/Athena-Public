@@ -32,7 +32,7 @@ delai_demarrage = 90     # secondes max pour charger le modèle
 delai_requete   = 60     # secondes max pour transcrire une phrase
 # Amorce : oriente Whisper vers tes mots (noms propres, sujets habituels). Garde 1 ou 2 phrases.
 # Mets "" pour la désactiver.
-amorce = "Athena, assistante vocale. Questions du quotidien : la météo à Paris, l'actualité, le football, les sciences, l'espace, Mars, le nombre Pi. L'intelligence artificielle : DeepSeek, Qwen, Ollama, ChatGPT, Claude. Emploi : cherche un job, du travail, des offres d'emploi."
+amorce = "Athena, assistante vocale. Questions du quotidien : la météo à Paris, l'actualité, le football, les sciences, l'espace, Mars, le nombre Pi. L'intelligence artificielle : DeepSeek, Qwen, Ollama, ChatGPT, Claude. Emploi : cherche un job, du travail, des offres d'emploi. Minuteurs : mets un minuteur de dix minutes, rappelle-moi dans une heure."
 
 [llm]
 url               = "http://localhost:11434/api/chat"
