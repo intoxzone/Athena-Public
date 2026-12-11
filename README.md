@@ -8,33 +8,31 @@ Le but : un assistant utile au quotidien qui garde tes données chez toi. Le mod
 
 ## Aperçu
 
-Une interface sombre et sobre : l'historique des discussions à gauche, la conversation au centre, un compteur de génération en haut.
+Une interface sombre et sobre : l'historique des discussions à gauche, la conversation au centre, les compteurs et le menu des rappels en haut.
 
-**Recherche web et sources.** Une question d'actualité lance une recherche ; les sources s'affichent sous la réponse, avec un bouton « Lire » pour résumer la page.
+**Recherche web et sources.** Une question d'actualité lance une recherche ; les sources s'affichent sous la réponse avec le moteur qui les a trouvées, et un bouton « Lire » résume la page. Le compteur « Brave », en haut, suit le quota de recherches du mois.
 
-![Une réponse avec la météo et ses sources](docs/captures/meteo.png)
+![Une réponse avec ses sources](docs/captures/Athena-1.png)
 
-**Mails (lecture seule).** Le résumé des mails non lus, une capsule par boîte, et un bouton pour ouvrir Thunderbird.
+**Rappels.** Le menu « Rappels », à gauche de « News IA », liste les rappels, minuteurs et réveils en cours. On peut les modifier (texte, date, heure) ou les supprimer, à la souris comme à la voix.
 
-![Résumé des mails non lus](docs/captures/mails.png)
+![Le menu des rappels](docs/captures/Athena-3.png)
 
-**News IA.** Les nouveaux modèles de langage qui tiennent sur la carte graphique, avec la commande `ollama pull` prête à copier, et des articles en français.
+**Réglages.** Le choix du micro et de la sortie audio, et l'affichage des compteurs. Le reste se règle dans `config.toml`.
 
-![News IA : nouveaux modèles et articles](docs/captures/news-ia.png)
-
-**Réglages.** Le choix du micro et de la sortie audio, et l'affichage du compteur de tokens. Le reste se règle dans `config.toml`.
-
-![Le panneau des réglages](docs/captures/reglages.png)
+![Le panneau des réglages](docs/captures/Athena-2.png)
 
 ## Ce qu'Athena sait faire
 
 - **Deux modes** : écrit (clavier, par défaut) et oral (micro). Le micro-interrupteur bascule de l'un à l'autre ; la voix n'est chargée qu'à la première activation du micro.
 - **Réveil par la voix** : dis « Athena », puis ta question. Commandes « stop », « mets-toi en veille », « déconnecte ».
-- **Recherche web** avec sources cliquables sous la réponse (via ta propre instance [SearXNG](https://docs.searxng.org)). Chaque source indique le moteur de recherche qui l'a trouvée (« via Google + Brave »). Un compteur en haut, à côté de celui des tokens, affiche les recherches faites ce mois-ci avec l'API Brave (« 37 / 1000 ») et prévient quand le quota gratuit approche.
+- **Recherche web** avec sources cliquables sous la réponse (via ta propre instance [SearXNG](https://docs.searxng.org)). Chaque source indique le moteur qui l'a trouvée (« via Google », « via Bing »). Le compteur « Brave », en haut, affiche les requêtes du mois (« 40 / 1000 ») : il passe à l'orange vers 900 et, vers 995 (réglable), Athena cesse d'interroger Brave pour ne pas dépasser le quota gratuit. Avec une clé d'administration Brave, le chiffre vient de Brave lui-même et compte aussi les autres usages de ta clé. Une recherche de secours, **[Tavily](https://tavily.com)** (facultative, quota gratuit), prend le relais quand Brave est en pause ou que SearXNG est en panne.
 - **Lecture d'une page web** : colle un lien ou clique sur « Lire » sous une source, Athena résume la page.
+- **Lecture automatique des sources** : après une recherche, « résume tout » ou « lis les 2 premiers articles » lit les premières sources et en fait un court résumé, avec le numéro de chaque source.
+- **Documents joints** : PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), OpenDocument (`.odt`) et fichiers texte (`.txt`, `.md`, `.csv`…). **Glisse le fichier dans la fenêtre**, clique sur le trombone, ou colle-le (Ctrl+V d'un fichier copié, ou son chemin), puis demande un résumé ou pose une question : « résume le document », « résume la page 3 », « quel est le budget ? ». Athena ne donne au modèle que les passages utiles, cite la page ou la partie, et le contenu reste sur ton PC. Les PDF scannés (images) ne sont pas lus.
 - **Exposés et biographies d'après Wikipédia** : « fais-moi un exposé sur Charlemagne », « qui est Marie Curie ? », « parle-moi de la photosynthèse ». Athena lit l'article et rédige **uniquement d'après ce texte** au lieu de répondre de mémoire (un petit modèle invente facilement sur les sujets de connaissance). « Développe » ou « en 50 lignes » juste après reprend le même article.
 - **Mention « réponse de mémoire, non vérifiée »** sous les réponses de connaissance faites sans recherche, pour savoir quand se méfier.
-- **Minuteurs, rappels et réveils** : « minuteur de 10 minutes », « rappelle-moi dans une heure d'appeler Paul », « rappelle-moi demain à 9 h de… », « réveille-moi à 7 h 30 », « quels sont mes rappels ? », « annule le minuteur ». Tout est local ; quand un rappel sonne : bip, message à l'écran, fenêtre passée devant et voix si le micro est allumé (Athena doit être ouverte).
+- **Minuteurs, rappels et réveils** : « minuteur de 10 minutes », « rappelle-moi dans une heure d'appeler Paul », « rappelle-moi dans 2 jours de… », « rappelle-moi demain à 9 h de… », « réveille-moi à 7 h 30 », « quels sont mes rappels ? », « annule le minuteur », « supprime le premier rappel ». Le menu « Rappels » permet aussi de les modifier ou de les supprimer. Tout est local ; quand un rappel sonne : carillon doux, message à l'écran, fenêtre passée devant et voix si le micro est allumé (Athena doit être ouverte).
 - **Météo à la demande** : « quel temps demain à Lyon ? », « va-t-il pleuvoir ce week-end ? », « faut-il un parapluie ce soir ? » (Open-Meteo). C'est le code qui écrit la réponse, sans modèle donc sans invention.
 - **Calculs, conversions et devises exacts** : « combien font 17 % de 240 ? », « 5 miles en km », « 80 dollars en euros » (taux de la Banque centrale européenne), TVA et réductions. Fait par le code : un petit modèle calcule mal.
 - **Mails (lecture seule)** : « résume mes mails ». Le résumé n'est jamais lu à voix haute, seul le nombre de mails non lus l'est.
@@ -44,7 +42,7 @@ Une interface sombre et sobre : l'historique des discussions à gauche, la conve
 - **News IA** : repère les nouveaux modèles de langage qui tiennent sur ta carte graphique et des articles en français.
 - **Historique des discussions** dans une barre latérale (3 jours de conservation, discussions épinglables).
 
-Les outils (mails, agenda, emploi, pages web, routine) sont déclenchés **par le code**, pas par le modèle : un petit modèle local appelle mal les outils, et ça évite qu'un texte piégé dans un mail ou une page lui donne des ordres.
+Les outils (mails, agenda, emploi, pages web, documents, routine) sont déclenchés **par le code**, pas par le modèle : un petit modèle local appelle mal les outils, et ça évite qu'un texte piégé dans un mail ou une page lui donne des ordres.
 
 ## Ce qui tourne en local
 
@@ -53,7 +51,7 @@ Les outils (mails, agenda, emploi, pages web, routine) sont déclenchés **par l
 | Modèle de langage | [Ollama](https://ollama.com) (`qwen3.5:9b` par défaut) |
 | Transcription de la voix | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-server`, sur le processeur) |
 | Mot de réveil | [Vosk](https://alphacephei.com/vosk/) (modèle français léger) |
-| Fin de phrase | [Silero VAD](https://github.com/snakers4/silero-vad) |
+| Détection de fin de phrase | [Silero VAD](https://github.com/snakers4/silero-vad) |
 | Synthèse vocale | [Kokoro-ONNX](https://github.com/thewh1teagle/kokoro-onnx) (voix française `ff_siwis`) |
 | Interface | [PySide6](https://doc.qt.io/qtforpython-6/) (Qt) |
 
@@ -118,7 +116,7 @@ Les chemins des modèles et d'Ollama ont des valeurs par défaut : ne les change
 ### 5. Lancer
 
 - **Avec la console** (pour voir les messages) : double-clic sur `Athena-console.bat`.
-- **Sans console** : lance `Athena.pyw` avec le `pythonw.exe` du venv ; les messages vont dans `athena.log`. Tu peux en faire un raccourci.
+- **Sans console** : lance `Athena.pyw` avec le `pythonw.exe` du venv ; les messages vont dans `athena.log`. Tu peux en faire un raccourci ; une icône ronde est fournie dans `assets/athena-qt.ico`.
 
 Si Ollama ne tourne pas, Athena lance son serveur toute seule (`ollama serve`, sans fenêtre). À la fermeture, elle décharge le modèle de la mémoire vidéo.
 
@@ -138,6 +136,8 @@ puis ferme et rouvre ton terminal. Variables utilisées :
 | `ATHENA_MAIL_1_PASSWORD`, `ATHENA_MAIL_2_PASSWORD`… | une variable par boîte mail déclarée dans `config.toml` |
 | `ATHENA_GOOGLE_CLIENT_ID`, `ATHENA_GOOGLE_CLIENT_SECRET` | agenda Google (puis `Connecter-agenda.bat`, une seule fois) |
 | `ATHENA_FT_ID`, `ATHENA_FT_SECRET` | API France Travail (facultatif) |
+| `ATHENA_BRAVE_ADMIN_KEY` | compteur officiel Brave : clé d'administration avec le seul droit `usage:read` (facultatif) |
+| `ATHENA_TAVILY_KEY` | recherche de secours Tavily (facultatif) |
 
 Gmail demande un « mot de passe d'application » ; Proton passe par Proton Mail Bridge. Les détails sont dans `config.exemple.toml`.
 
@@ -157,17 +157,18 @@ L'autorisation est gardée dans `agenda_token.json`, un fichier **secret** que G
 
 - Le modèle, la voix et la transcription tournent sur ton PC.
 - **Mails et agenda** : accès en lecture seule (Athena ne peut ni envoyer, ni supprimer, ni marquer « lu »). Leur contenu n'est jamais écrit dans les logs et, par défaut, pas non plus dans l'historique des discussions. Le réglage `[historique] garder_prive = true` les y enregistre en entier (en texte clair, 3 jours) pour rouvrir une discussion avec la même mise en page ; passer à `false` efface ce qui avait été gardé. Dans tous les cas, ils ne sont jamais redonnés au modèle. L'agenda est fabriqué par le code sans passer par le modèle.
-- **Sorties vers Internet** : ton instance SearXNG, Open-Meteo (seules les coordonnées de la météo sont envoyées), le serveur IMAP de tes boîtes, Google Calendar si tu l'actives, et les listes publiques de modèles et d'articles pour « News IA ».
+- **Documents joints** : leur contenu ne va qu'au modèle local, jamais à un service sur Internet. Le nom du fichier et son contenu ne sont pas écrits dans les logs.
+- **Sorties vers Internet** : ton instance SearXNG, l'API Brave (compteur officiel) et Tavily si tu les actives, Open-Meteo (seules les coordonnées de la météo sont envoyées), les taux de change de la Banque centrale européenne (Frankfurter), le serveur IMAP de tes boîtes, Google Calendar si tu l'actives, et les listes publiques de modèles et d'articles pour « News IA ».
 - Les fichiers personnels (`config.toml`, `history.json`, `prefs.json`, `agenda_token.json`, `athena.log`) sont ignorés par Git. Ne les publie jamais.
 
 ## Limites connues
 
 - **La recherche web demande ta propre instance SearXNG** (format JSON activé) avec authentification basique : le code attend actuellement un mot de passe. Sans elle, Athena répond sans chercher.
-- Windows seulement.
 - Un modèle de 9 milliards de paramètres reste faillible : il peut se tromper ou inventer. Une consigne d'honnêteté, les sources affichées, les exposés rédigés d'après Wikipédia et la mention « réponse de mémoire, non vérifiée » limitent le problème sans le supprimer.
 - Le mot « stop » n'est pas entendu pendant qu'Athena parle dans des haut-parleurs (sa propre voix le couvre) ; il l'est entre deux phrases, et le bouton Stop marche toujours.
 - L'API France Travail est désactivée par défaut (`source = "web"`) : elle a été écrite d'après la documentation, sans pouvoir être validée avec de vraies clés.
-- Whisper `small` se trompe parfois sur les noms propres ; l'option `amorce` de la configuration aide à l'orienter.
+- Whisper `small` se trompe parfois sur les noms propres et sur certains mots (« rappel » devient « appel ») ; l'option `amorce` de la configuration aide à l'orienter, et le code rattrape les erreurs les plus courantes pour les minuteurs et les rappels.
+- Documents : les PDF scannés ne sont pas lus (pas de reconnaissance de texte) ; les images, graphiques, commentaires et formules Excel sont ignorés. Un résumé de gros document peut durer plusieurs minutes (le bouton Stop l'interrompt).
 
 ## Structure du code
 
@@ -179,11 +180,14 @@ L'autorisation est gardée dans `agenda_token.json`, un fichier **secret** que G
 | `veille.py` | « News IA » |
 | `history.py` | historique des discussions |
 | `reminders.py` | minuteurs, rappels et réveils |
+| `documents.py` | lecture des documents joints (PDF, Word, Excel, PowerPoint, OpenDocument, texte) |
+| `tavily.py` | recherche de secours Tavily |
 | `usage.py` | compteur mensuel des recherches Brave |
 | `meteo.py` | météo à la demande (Open-Meteo) |
 | `calcul.py` | calculs, conversions d'unités et de devises |
 | `logs.py` | horodatage de la console |
-| `Athena.pyw` | lanceur sans console |
+| `Athena.pyw`, `Athena-console.bat` | lanceurs sans et avec console |
+| `assets/` | icônes de la fenêtre et police d'icônes |
 
 ## Licence
 
