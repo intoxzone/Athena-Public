@@ -802,8 +802,21 @@ def _compile_pronunciations(entries):
 _PRON_RULES = _compile_pronunciations(PRONUNCIATIONS)
 
 
+_HOUR_H_RE = re.compile(r"(?<![\w/])(\d{1,2})\s?h(?:\s?(\d{2}))?(?![\w/])")
+
+
+def say_hours(text):
+    """Pour la voix : « 8 h 14 » → « 8 heures 14 » (sinon Kokoro épelle la lettre « h »), « 14h » → « 14 heures », « 1 h » → « 1 heure ».
+    « km/h », « 24h/24 » et les mots (« 3 hommes ») ne sont pas touchés."""
+    def rep(m):
+        h, mi = int(m.group(1)), int(m.group(2) or 0)
+        return f"{h} heure{'s' if h > 1 else ''}" + (f" {mi}" if mi else "")
+    return _HOUR_H_RE.sub(rep, text)
+
+
 def apply_pronunciations(text):
-    """Remplace, pour la voix seulement, les mots que Kokoro prononce mal (« Reims » → « Rinss »)."""
+    """Remplace, pour la voix seulement, les mots que Kokoro prononce mal (« Reims » → « Rinss »), et lit les heures en toutes lettres."""
+    text = say_hours(text)
     for rx, said in _PRON_RULES:
         text = rx.sub(said, text)
     return text
@@ -2236,7 +2249,9 @@ class AssistantEngine:
             "Tu SAIS lancer des minuteurs, des rappels et des réveils : c'est un programme qui s'en occupe avant que tu répondes. "
             "Si on te parle d'un minuteur, d'un rappel ou d'un réveil et que tu reçois quand même le message, c'est que la demande a été mal comprise : "
             "dis seulement « Je n'ai pas bien compris, redis-moi par exemple : minuteur de dix minutes ». "
-            "Ne dis JAMAIS que tu l'as lancé, noté ou programmé, et ne dis JAMAIS que tu ne peux pas le faire."
+            "Ne dis JAMAIS que tu l'as lancé, noté ou programmé, et ne dis JAMAIS que tu ne peux pas le faire. "
+            "De même, ne dis JAMAIS que tu as supprimé, annulé, retiré ou modifié un rappel ou un minuteur : le programme s'en occupe, pas toi. "
+            "Si on te le demande et que le message t'arrive quand même, dis seulement « Je n'ai pas bien compris, redis par exemple : supprime le premier rappel »."
         )
 
     def _cleanup(self):
@@ -2429,6 +2444,7 @@ class AssistantEngine:
         if self.mode == "oral":            # en mode texte, pas de salutation à voix haute
             self._speak(greeting_text())
         self._emit_usage()                 # le compteur Brave s'affiche dès le démarrage (valeur du mois en cours)
+        self._emit_reminders()             # le menu « Rappels » montre ceux déjà enregistrés
         if REMINDERS_ACTIVE: threading.Thread(target=self._reminder_loop, daemon=True).start()      # surveille les rappels et minuteurs
         if TAVILY_ACTIVE and get_secret(TAVILY_KEY_ENV):    # crédits Tavily : lus une fois au démarrage (en arrière-plan), puis toutes les 10 min au besoin
             threading.Thread(target=tavily_refresh_usage, daemon=True).start()
@@ -3602,12 +3618,18 @@ class AssistantEngine:
         if act == "list":
             text, spoken = reminders.listing(self.reminders.upcoming())
         elif act == "cancel":
-            gone = self.reminders.cancel(req["scope"], req["kind"])
-            if not gone: text, spoken = "Je n'ai rien à annuler.", "Je n'ai rien à annuler."
+            if req["scope"] in ("index", "match"):            # « supprime le premier rappel », « retire le rappel de tester »
+                chosen, problem = reminders.select_for_cancel(self.reminders.upcoming(), req)
+                gone = self.reminders.remove_ids([i["id"] for i in chosen]) if chosen else []
+            else:
+                gone, problem = self.reminders.cancel(req["scope"], req["kind"]), None
+            if problem: text, spoken = problem
+            elif not gone: text, spoken = "Je n'ai rien à annuler.", "Je n'ai rien à annuler."
             else:
                 text = "J'ai annulé : " + " ; ".join(i["text"] for i in gone) + "."
                 spoken = f"J'ai annulé {len(gone)} rappel{'s' if len(gone) > 1 else ''}."
             self._log(f"[Rappels] {len(gone)} annulé(s)")
+            self._emit_reminders()
         else:
             try:
                 self.reminders.add(req["kind"], req["due"].timestamp(), req["text"])
@@ -3615,8 +3637,37 @@ class AssistantEngine:
                 return f"Je n'ai pas pu l'enregistrer : {e}."
             text, spoken = reminders.confirmation(req)
             self._log(f"[Rappels] {req['kind']} enregistré pour dans {req['seconds']} s")
+            self._emit_reminders()
         self._say_if_oral(spoken)
         return text
+
+    # --- menu « Rappels » de l'interface : liste, modification, suppression (le texte des rappels n'est jamais écrit dans les logs)
+    def reminders_snapshot(self):
+        """Les rappels, minuteurs et réveils en cours, du plus proche au plus lointain : [{id, kind, text, due (secondes depuis 1970)}]."""
+        return [{"id": i["id"], "kind": i["kind"], "text": i["text"], "due": i["due"]} for i in self.reminders.upcoming()]
+
+    def _emit_reminders(self):
+        if 'on_reminders' in self.callbacks:
+            try: self.callbacks['on_reminders'](self.reminders_snapshot())
+            except Exception: pass
+
+    def delete_reminder(self, rid):
+        gone = self.reminders.remove_ids([rid])
+        if gone: self._log("[Rappels] 1 supprimé depuis le menu")
+        self._emit_reminders()
+        return bool(gone)
+
+    def edit_reminder(self, rid, text, due_epoch):
+        """(True, "") si modifié ; (False, message) sinon. Le texte ne peut pas être vide ; l'heure doit être dans le futur."""
+        text = " ".join(str(text).split())
+        if not text: return False, "Le texte ne peut pas être vide."
+        if due_epoch <= time.time(): return False, "Ce moment est déjà passé."
+        if self.reminders.update(rid, text=text, due=due_epoch) is None:
+            self._emit_reminders()
+            return False, "Ce rappel n'existe plus."
+        self._log("[Rappels] 1 modifié depuis le menu")
+        self._emit_reminders()
+        return True, ""
 
     def _alert_sound(self):
         """Carillon doux (arpège de trois notes, deux fois) quand un rappel sonne : marche même en mode écrit, sans charger la voix."""
@@ -3664,8 +3715,10 @@ class AssistantEngine:
         while self.running:
             try:
                 now = time.time()
-                for item in self.reminders.pop_due(now):
+                fired = self.reminders.pop_due(now)
+                for item in fired:
                     self._fire_reminder(item, now - item["due"])
+                if fired: self._emit_reminders()
             except Exception as e:
                 self._log(f"[Rappels] erreur ({type(e).__name__})")
             for _ in range(10):                    # une seconde, mais on s'arrête vite si Athena se ferme

@@ -23,8 +23,8 @@ _QTY = rf"(?:\d+(?:[.,]\d+)?|{NUMW})"
 
 
 # ------------------------------------------------------------------ durées : « 10 minutes », « 1 h 30 », « une heure et demie », « un quart d'heure »
-_UNIT_SECONDS = {"h": 3600, "m": 60, "s": 1}
-_DUR_ITEM = re.compile(rf"(?P<q>{_QTY})\s*(?P<u>heures?|h(?![a-zà-ÿ])|minutes?|mins?|secondes?|secs?)(?![a-zà-ÿ])", re.I)
+_UNIT_SECONDS = {"d": 86400, "w": 604800, "h": 3600, "m": 60, "s": 1}
+_DUR_ITEM = re.compile(rf"(?P<q>{_QTY})\s*(?P<u>jours?|journ[ée]es?|semaines?|heures?|h(?![a-zà-ÿ])|minutes?|mins?|secondes?|secs?)(?![a-zà-ÿ])", re.I)
 _HM = re.compile(r"(?<!\d)(?P<h>\d{1,2})\s*h\s*(?P<m>\d{1,2})(?!\d)", re.I)
 _SPECIAL_DUR = re.compile(r"(?:un\s+quart\s+d['’]\s?heure|une\s+demi[- ]?heure|trois\s+quarts?\s+d['’]\s?heure)", re.I)
 _HALF_QUARTER = re.compile(r"\s*et\s+(?P<w>demie?|quart)\b", re.I)
@@ -32,7 +32,7 @@ _HALF_QUARTER = re.compile(r"\s*et\s+(?P<w>demie?|quart)\b", re.I)
 
 def _unit_key(u):
     u = strip_accents(u.lower())
-    return "h" if u.startswith("h") else "m" if u.startswith("min") else "s"
+    return "d" if u.startswith("j") else "w" if u.startswith("sem") else "h" if u.startswith("h") else "m" if u.startswith("min") else "s"
 
 
 def parse_duration(text):
@@ -65,14 +65,16 @@ def parse_duration(text):
 
 
 def human_duration(seconds):
-    """3600 → « 1 heure » ; 5400 → « 1 heure 30 minutes » ; 45 → « 45 secondes »."""
+    """3600 → « 1 heure » ; 5400 → « 1 heure 30 minutes » ; 45 → « 45 secondes » ; 172800 → « 2 jours »."""
     seconds = int(round(seconds))
+    dd, seconds = divmod(seconds, 86400)
     h, rest = divmod(seconds, 3600)
     m, s = divmod(rest, 60)
     parts = []
+    if dd: parts.append(f"{dd} jour{'s' if dd > 1 else ''}")
     if h: parts.append(f"{h} heure{'s' if h > 1 else ''}")
     if m: parts.append(f"{m} minute{'s' if m > 1 else ''}")
-    if s and not h: parts.append(f"{s} seconde{'s' if s > 1 else ''}")
+    if s and not h and not dd: parts.append(f"{s} seconde{'s' if s > 1 else ''}")
     return " ".join(parts) or "0 seconde"
 
 
@@ -145,6 +147,28 @@ def hour_fr(dt):
     return f"{dt.hour} h {dt.minute:02d}"
 
 
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+
+def say_hour(dt):
+    """L'heure telle qu'on la dit : « 8 heures 14 », « 1 heure », « midi », « minuit »."""
+    h, m = dt.hour, dt.minute
+    if m == 0 and h == 12: return "midi"
+    if m == 0 and h == 0: return "minuit"
+    return f"{h} heure{'s' if h > 1 else ''}" + (f" {m}" if m else "")
+
+
+def say_due(due, now):
+    """Comme describe_due, mais pour la voix : « demain à 8 heures 14 », « dimanche 13 décembre à 10 heures » (jamais « 8 h » ni « 13/12 »)."""
+    delta = due - now
+    if delta < datetime.timedelta(hours=6) and due.date() == now.date():
+        return f"dans {human_duration(delta.total_seconds())}"
+    if due.date() == now.date(): day = "aujourd'hui"
+    elif due.date() == now.date() + datetime.timedelta(days=1): day = "demain"
+    else: day = f"{JOURS[due.weekday()]} {'1er' if due.day == 1 else due.day} {MOIS[due.month - 1]}"
+    return f"{day} à {say_hour(due)}"
+
+
 def describe_due(due, now):
     """« dans 20 minutes (à 14 h 52) », « demain à 9 h 00 »."""
     delta = due - now
@@ -159,13 +183,80 @@ def describe_due(due, now):
 _LIST_RE = re.compile(r"\b(?:mes|quels sont mes|quel sont mes|liste(?: de)?(?: mes)?|montre(?:-moi)?(?: mes)?|affiche(?:-moi)?(?: mes)?|qu est ce que j ai comme|"
                       r"est ce que j ai (?:des|un|une)|j ai (?:des|un|une)|combien (?:de temps )?reste t il(?: sur)?(?: le| mon)?)\s*(?:rappels?|minuteurs?|alarmes?|reveils?|timers?|minuteries?)\b")
 _CANCEL_RE = re.compile(r"\b(?:annule\w*|supprime\w*|efface\w*|enleve\w*|retire\w*|arrete\w*|stoppe\w*|desactive\w*)\b.*\b(?:rappels?|minuteurs?|alarmes?|reveils?|timers?|minuteries?|tout)\b")
+_CANCEL_VERB_RE = re.compile(r"\b(?:annule\w*|supprime\w*|efface\w*|enleve\w*|retire\w*|arrete\w*|stoppe\w*|desactive\w*)\b")
+_CANCEL_NOUN_RE = re.compile(r"\b(rappels?|appels?|minuteurs?|timers?|minuteries?|alarmes?|reveils?)\b")
+_ORDINAL_RE = re.compile(r"\b(premier|premiere|1er|1ere|deuxieme|2eme|2e|second|seconde|troisieme|3eme|3e|quatrieme|4eme|cinquieme|5eme)\b|\bnumero (\d)\b")
+_ORDINALS = {"premier": 1, "premiere": 1, "1er": 1, "1ere": 1, "deuxieme": 2, "2eme": 2, "2e": 2, "second": 2, "seconde": 2, "troisieme": 3, "3eme": 3, "3e": 3,
+             "quatrieme": 4, "4eme": 4, "cinquieme": 5, "5eme": 5}
+_CANCEL_STOP = {"de", "du", "des", "d", "pour", "le", "la", "les", "l", "un", "une", "mon", "ma", "mes", "ce", "cet", "cette", "que", "qui", "a", "au", "aux", "et", "s", "il",
+                "te", "plait", "stp", "svp", "merci", "moi", "athena", "concernant", "sur", "en", "ou", "ca", "cela", "celui", "celle", "rappel", "rappels", "appel", "appels"}
+
+
+def _cancel_target(tn):
+    """Annulation CIBLÉE : « supprime le premier rappel », « retire le rappel de tester », « annule le rappel pour valider PySide6 » → dict, ou None
+    (on laisse alors la règle générale : « annule le rappel » = le dernier créé, « annule mes rappels » = tous). Whisper entend parfois « appel »
+    pour « rappel » : accepté seulement avec un rang (« la première appel »)."""
+    if re.search(r"\b(?:tous|toutes|tout)\b", tn): return None
+    nm = _CANCEL_NOUN_RE.search(tn)
+    if not nm: return None
+    noun = nm.group(1)
+    kind = ("minuteur" if noun.startswith(("minuteur", "timer", "minuterie")) else "reveil" if noun.startswith(("alarme", "reveil")) else "rappel")
+    om = _ORDINAL_RE.search(tn)
+    if om:
+        n = int(om.group(2)) if om.group(2) else _ORDINALS[om.group(1)]
+        return {"action": "cancel", "scope": "index", "index": n, "kind": kind}
+    if noun.startswith("appel"): return None
+    words = [w for w in tn[nm.end():].split() if w not in _CANCEL_STOP]
+    if not words: return None
+    return {"action": "cancel", "scope": "match", "words": words[:4], "kind": kind}
+
+
+def _norm_words(text):
+    return re.sub(r"[^\w]+", " ", strip_accents(str(text).lower())).split()
+
+
+def _word_matches(w, hay):
+    return any(h == w or (len(w) >= 4 and len(h) >= 4 and (h.startswith(w[:5]) or w.startswith(h[:5]))) for h in hay)
+
+
+def select_for_cancel(items, req, now=None):
+    """items = ReminderStore.upcoming() (triés par heure). Retourne (rappels à supprimer, None) ou ([], (texte, phrase dite)) quand le code doit
+    répondre lui-même : rang trop grand, aucun rappel qui correspond, ou plusieurs (on liste avec leur numéro)."""
+    now = now or datetime.datetime.now()
+    kind = req.get("kind")
+    pool = [i for i in items if kind in (None, i["kind"])]
+    word = {"minuteur": "minuteur", "reveil": "réveil"}.get(kind, "rappel")
+    if not pool: return [], (f"Tu n'as aucun {word} en cours.", f"Tu n'as aucun {word} en cours.")
+    if req["scope"] == "index":
+        n = req["index"]
+        if n < 1 or n > len(pool):
+            s = "s" if len(pool) > 1 else ""
+            return [], (f"Tu n'as que {len(pool)} {word}{s} en cours.", f"Tu n'as que {len(pool)} {word}{s} en cours.")
+        return [pool[n - 1]], None
+    words = [strip_accents(w.lower()) for w in req.get("words", [])]
+    hits = []
+    for it in pool:
+        due = datetime.datetime.fromtimestamp(it["due"])
+        hay = _norm_words(it["text"] + " " + describe_due(due, now))
+        if words and all(_word_matches(w, hay) for w in words): hits.append(it)
+    if len(hits) == 1: return hits, None
+    said = " ".join(req.get("words", []))
+    if not hits:
+        return [], (f"Je ne trouve aucun {word} qui correspond à « {said} ».", f"Je ne trouve aucun {word} qui correspond.")
+    lines = [f"Plusieurs {word}s correspondent à « {said} » :"]
+    for it in hits:
+        lines.append(f"{pool.index(it) + 1}. {it['text']} : {describe_due(datetime.datetime.fromtimestamp(it['due']), now)}")
+    lines.append(f"Précise lequel, par exemple : « supprime le premier {word} ».")
+    return [], ("\n".join(lines), f"Plusieurs {word}s correspondent. Précise lequel, par exemple : supprime le premier {word}.")
+
+
 _TIMER_RE = re.compile(r"\b(?:minuteurs?|minuteries?|timers?|compte a rebours)\b")      # le pluriel compte : Whisper entend souvent « minuteurs »
 _ALARM_RE = re.compile(r"\b(?:reveil|alarme|reveille moi|reveillez moi)\b")
-_REMIND_RE = re.compile(r"\b(?:rappelle moi|rappelez moi|me rappeler|rappel(?:le)? moi|"
+_REMIND_RE = re.compile(r"\b(?:rappell?(?:e|es|ez|er)? moi|me rappeler|"          # « rappelle-moi », et les graphies de Whisper : « rappele-moi », « rappelé-moi », « rappeler moi »
                         r"(?:fais|fait|mets|met|programme|cree|ajoute|regle|lance)(?: moi)? (?:un|le) rappel|"
                         r"n oublie pas de me|prevenir? moi|previens moi|"
                         # formes courtes (la reconnaissance vocale perd souvent le « moi ») : « rappel dans une minute », « rappelle à 18 heures »
-                        r"rappel(?:le|lez)? (?:dans|d ici|demain|apres demain|ce soir|ce matin|cet apres midi|a \d|a \w+ heures?|a midi|a minuit))\b")
+                        r"rappell?(?:e|es|ez|er)? (?:dans|d ici|demain|apres demain|ce soir|ce matin|cet apres midi|a \d|a \w+ heures?|a midi|a minuit))\b")
 _ADD_VERB = re.compile(r"\b(?:mets|met|lance|lancer|programme|programmer|demarre|demarrer|cree|creer|regle|regler|fais moi|fait moi|peux tu|pouvez vous|ajoute|ajouter)\b")
 
 
@@ -182,22 +273,30 @@ def _label_from(text, spans, kind):
     for a, b in spans:
         for i in range(a, min(b, len(chars))): chars[i] = " "
     s = "".join(chars)
-    commands = (r"\b(?:rappelle|rappelez)[- ]moi\b|\bme rappeler\b|\bfais[- ]moi un rappel\b|\br[ée]veille[- ]moi\b|\br[ée]veillez[- ]moi\b|"
+    commands = (r"\brappell?[eéè](?:s|z|r)?[- ]moi\b|\bme rappeler\b|\bfais[- ]moi un rappel\b|\br[ée]veille[- ]moi\b|\br[ée]veillez[- ]moi\b|"
                 r"\b(?:mets|met|lance|lancer|programme|programmer|d[ée]marre|d[ée]marrer|cr[ée]e|cr[ée]er|r[èée]gle|r[èée]gler|ajoute|ajouter)(?:z)?(?:[- ]moi)?\b|"
                 r"\bpeux[- ]tu\b|\bpouvez[- ]vous\b|\bs['’]il (?:te|vous) pla[iî]t\b|\bstp\b|\bsvp\b|\bn['’]oublie pas de me\b|\bpr[ée]viens[- ]moi\b|"
                 r"\b(?:un|une|le|la|ce|mon|ma)\s+(?:rappel|minuteur|minuterie|timer|r[ée]veil|alarme)s?\b|"
-                r"\b(?:rappel|minuteur|minuterie|timer|r[ée]veil|alarme)s?\b|\brappel(?:le|lez)\b(?!\s+(?:moi|-))|\bdans\b|\bd['’]ici\b")
+                r"\b(?:rappel|minuteur|minuterie|timer|r[ée]veil|alarme)s?\b|\brappell?[eéè](?:s|z|r)?\b(?!\s+(?:moi|-))|\bdans\b|\bd['’]ici\b")
     s = re.sub(commands, " ", s, flags=re.I)
     s = re.sub(r"\s+", " ", s).strip(" ,.;:!?-")
     s = re.sub(r"\s+(?:de|d['’]|dans)$", "", s, flags=re.I)                              # « les pâtes de » (la durée a été retirée)
-    s = re.sub(r"^(?:de\s+|d['’]\s?|que\s+|qu['’]\s?|à\s+|afin de\s+" + ("" if kind == "minuteur" else r"|pour\s+(?=\S)") + r")", "", s, flags=re.I)
+    lead = r"^(?:de\s+|d['’]\s?|que\s+|qu['’]\s?|à\s+|afin de\s+" + ("" if kind == "minuteur" else r"|pour\s+(?=\S)") + r")"
+    s = re.sub(lead, "", s, flags=re.I)
     s = re.sub(r"^(?:(?:mais|ma|mon|et|euh|ben|alors|ok|bon|donc|moi|à|a)\s+)+(?=\S)", "", s, flags=re.I)   # mots parasites en tête (« Mais à rappel… »)
+    s = re.sub(lead, "", s, flags=re.I)                                                                     # « moi de tester » : le « de » reste après les parasites
     s = re.sub(r"^(?:de|d['’]?|pour|à|un|une|mais|ma|mon|et|euh|ben|alors|ok|bon|donc|moi|mais à)$", "", s, flags=re.I)
     return s.strip(" ,.;:!?-")[:140]
 
 
 _TIMER_LIKE = re.compile(r"\b(?:minuteurs?|minuteries?|timers?|compte a rebours|reveils?|alarmes?|rappel\w*)\b")
 _REAL_WORDS = {"minute", "minutes", "minuteur", "minuteurs", "minuterie", "minuteries", "minimum", "minuit", "minutie"}
+
+
+def parse_short_duration(text):
+    """parse_duration, mais None si la durée atteint un jour : les rattrapages d'un « minuteur » mal entendu ne portent que sur des durées courtes."""
+    d = parse_duration(text)
+    return d if d is not None and d[0] < 86400 else None
 
 
 def fix_heard_timer_word(text):
@@ -209,7 +308,7 @@ def fix_heard_timer_word(text):
     import difflib
     raw = str(text)
     words = raw.split()
-    if len(words) > 9 or parse_duration(raw) is None: return raw
+    if len(words) > 9 or parse_short_duration(raw) is None: return raw
     tn = " ".join(strip_accents(raw.lower()).replace("'", " ").replace("’", " ").replace("-", " ").split())
     if _TIMER_LIKE.search(tn): return raw
     best = None
@@ -218,7 +317,7 @@ def fix_heard_timer_word(text):
         if len(core) < 6 or core in _REAL_WORDS or core.isdigit(): continue
         nxt = strip_accents(re.sub(r"[^\w]", "", words[i + 1].lower()))
         if nxt not in ("de", "dans", "pour", "en", "du", "d") and not re.match(r"^d['’]", words[i + 1].lower()): continue
-        if parse_duration(" ".join(words[i + 1:])) is None: continue
+        if parse_short_duration(" ".join(words[i + 1:])) is None: continue
         r = difflib.SequenceMatcher(None, core, "minuteur").ratio()
         if r >= 0.70 and (best is None or r > best[0]): best = (r, i)
     if best is None: return _unknown_object_timer(raw.replace("-", " ").split()) or raw
@@ -241,7 +340,7 @@ def _unknown_object_timer(words):
     noun, prep = norm[i + 1], norm[i + 2]
     if not (3 <= len(noun) <= 12 and noun.isalpha()) or prep not in ("dans", "pour"): return None
     tail = " ".join(words[i + 3:]).strip(" .!?,")
-    d = parse_duration(tail)
+    d = parse_short_duration(tail)
     if d is None or d[1][0] != 0 or d[1][1] < len(tail): return None
     return "minuteur dans " + tail
 
@@ -258,6 +357,9 @@ def parse_reminder_request(text, now=None):
     tn = re.sub(r"[^\w\s]", " ", tn)
     tn = " ".join(tn.split())
 
+    if _CANCEL_VERB_RE.search(tn):
+        target = _cancel_target(tn)
+        if target: return target
     if _CANCEL_RE.search(tn) and re.search(r"\b(?:rappels?|minuteurs?|alarmes?|reveils?|timers?|minuteries?|tout)\b", tn):
         kind = "minuteur" if re.search(r"\b(?:minuteurs?|timers?|minuteries?)\b", tn) else "reveil" if re.search(r"\b(?:alarmes?|reveils?)\b", tn) else "rappel" if re.search(r"\brappels?\b", tn) else None
         everything = bool(re.search(r"\b(?:tous|toutes|tout|mes)\b", tn)) or bool(re.search(r"\b(?:rappels|minuteurs|alarmes|reveils|timers)\b", tn))
@@ -276,7 +378,13 @@ def parse_reminder_request(text, now=None):
     clock = parse_clock(raw, now) if (kind != "minuteur") else None
     if clock is None and kind in ("rappel", "reveil") and dur is None:
         return {"action": "need_time", "kind": kind}
-    if dur is not None and (clock is None or kind == "minuteur" or re.search(r"\bdans\b", raw[max(0, dur[1][0] - 8):dur[1][0]], re.I)):
+    if dur is not None and clock is not None and kind != "minuteur" and dur[0] % 86400 == 0 and re.search(r"(?:dans|d['’]ici)\s*$", raw[:dur[1][0]], re.I):
+        days = dur[0] // 86400                                  # « dans 2 jours à 10 h » : le jour vient de la durée, l'heure de l'horloge
+        due = datetime.datetime.combine((now + datetime.timedelta(days=days)).date(), clock[0].time())
+        dm = re.search(r"(?:dans|d['’]ici)\s*$", raw[:dur[1][0]], re.I)
+        seconds = int((due - now).total_seconds())
+        spans.append((dm.start(), dur[1][1])); spans.append(clock[1])
+    elif dur is not None and (clock is None or kind == "minuteur" or re.search(r"\bdans\b", raw[max(0, dur[1][0] - 8):dur[1][0]], re.I)):
         seconds, span = dur
         due = now + datetime.timedelta(seconds=seconds)
         before = raw[:span[0]]
@@ -360,6 +468,27 @@ class ReminderStore:
             if gone: self.save()
             return [dict(i) for i in gone]
 
+    def remove_ids(self, ids):
+        """Supprime les rappels portant ces identifiants. Retourne la liste de ceux qui ont été supprimés."""
+        ids = set(ids)
+        with self._lock:
+            gone = [dict(i) for i in self.items if i["id"] in ids]
+            if gone:
+                self.items = [i for i in self.items if i["id"] not in ids]
+                self.save()
+            return gone
+
+    def update(self, rid, text=None, due=None):
+        """Change le texte et / ou l'heure d'un rappel (due = secondes depuis 1970). Retourne le rappel modifié, ou None s'il n'existe plus."""
+        with self._lock:
+            for i in self.items:
+                if i["id"] == rid:
+                    if text is not None: i["text"] = str(text)[:200]
+                    if due is not None: i["due"] = float(due)
+                    self.save()
+                    return dict(i)
+            return None
+
     def pop_due(self, now=None):
         """Retire et retourne les rappels arrivés à échéance (les plus anciens d'abord)."""
         now = self._clock() if now is None else now
@@ -372,6 +501,29 @@ class ReminderStore:
             return [dict(i) for i in due]
 
 
+def parse_edit_datetime(date_text, time_text, now=None):
+    """Date « 13/12/2026 » (ou « 13/12 », « 13-12-26 ») et heure « 08:14 » (ou « 8h14 », « 8 h 14 ») saisies à la main → datetime.
+    Lève ValueError (message en français) si le format est faux ou si le moment est déjà passé."""
+    now = now or datetime.datetime.now()
+    dm = re.fullmatch(r"\s*(\d{1,2})\s*[/.\-]\s*(\d{1,2})(?:\s*[/.\-]\s*(\d{2}|\d{4}))?\s*", str(date_text))
+    if not dm: raise ValueError("date non comprise : écris par exemple 13/12/2026")
+    tm = re.fullmatch(r"\s*(\d{1,2})\s*(?::|h|H)\s*(\d{1,2})?\s*", str(time_text))
+    if not tm: raise ValueError("heure non comprise : écris par exemple 08:30")
+    day, month = int(dm.group(1)), int(dm.group(2))
+    year = int(dm.group(3)) if dm.group(3) else now.year
+    if year < 100: year += 2000
+    hour, minute = int(tm.group(1)), int(tm.group(2) or 0)
+    try:
+        due = datetime.datetime(year, month, day, hour, minute)
+    except ValueError:
+        raise ValueError("cette date ou cette heure n'existe pas") from None
+    if not dm.group(3) and due <= now:
+        try: due = due.replace(year=year + 1)                    # « 05/01 » sans année, déjà passé cette année : l'an prochain
+        except ValueError: pass
+    if due <= now: raise ValueError("ce moment est déjà passé")
+    return due
+
+
 # ------------------------------------------------------------------ phrases de réponse
 def confirmation(action, now=None):
     """(texte affiché, phrase dite) pour un rappel qui vient d'être ajouté."""
@@ -379,8 +531,8 @@ def confirmation(action, now=None):
     due, kind, text = action["due"], action["kind"], action["text"]
     when = describe_due(due, now)
     if kind == "minuteur": return f"C'est noté : {text}, il sonnera {when}.", f"{text.capitalize()}, c'est lancé."
-    if kind == "reveil": return f"C'est noté : réveil {when}.", f"Réveil réglé {when.split(' (')[0]}."
-    return f"Je te rappellerai « {text} » {when}.", f"Je te le rappellerai {when.split(' (')[0]}."
+    if kind == "reveil": return f"C'est noté : réveil {when}.", f"Réveil réglé {say_due(due, now)}."
+    return f"Je te rappellerai « {text} » {when}.", f"Je te le rappellerai {say_due(due, now)}."
 
 
 def listing(items, now=None):
@@ -390,7 +542,7 @@ def listing(items, now=None):
     for i in items:
         due = datetime.datetime.fromtimestamp(i["due"])
         lines.append(f"- {i['text']} : {describe_due(due, now)}")
-    spoken = f"Tu as {len(items)} rappel{'s' if len(items) > 1 else ''} en cours. Le prochain : {items[0]['text']}, {describe_due(datetime.datetime.fromtimestamp(items[0]['due']), now).split(' (')[0]}."
+    spoken = f"Tu as {len(items)} rappel{'s' if len(items) > 1 else ''} en cours. Le prochain : {items[0]['text']}, {say_due(datetime.datetime.fromtimestamp(items[0]['due']), now)}."
     return "\n".join(lines), spoken
 
 
