@@ -1,5 +1,5 @@
 import subprocess, tempfile, os, io, time, threading, queue, re, datetime, json, unicodedata, atexit, collections, tomllib
-import socket, ipaddress, imaplib, ssl, email
+import socket, ipaddress, imaplib, ssl, email, html
 from email import policy
 from email.utils import parseaddr, parsedate_to_datetime
 from html.parser import HTMLParser
@@ -168,6 +168,23 @@ SEARCH_KEYWORDS = (
     "prix", "combien coute", "combien ca coute", "bourse", "cette semaine", "ce week end",
 )
 
+# Question « datée » : la recherche porte déjà sur la période (inutile d'ajouter l'année à la requête)
+_RELATIVE_DATE_WORDS = ("cette semaine", "ces jours", "ces derniers jours", "aujourd hui", "ce matin", "ce soir", "demain", "hier", "ce week end", "ce mois", "ce mois ci", "en ce moment")
+
+_NEWS_WORDS = ("actualite", "actualites", "actu", "actus", "news", "nouvelles", "dernieres nouvelles")
+
+
+def query_time_range(query):
+    """Période à demander à SearXNG d'après la requête : « aujourd'hui / ce matin / hier » → day, « cette semaine / ces jours » → week, « ce mois » → month,
+    une question d'actualité sans période → week ; sinon None. Sans ça, « actualités du monde » ne renvoyait que des pages d'accueil de journaux (sans le
+    moindre titre d'article) au lieu des nouvelles récentes, comme le fait la routine du matin (constat du 11/12/2026)."""
+    padded = f" {' '.join(normalize_text(query).replace('-', ' ').split())} "
+    for words, rng in ((("aujourd hui", "ce matin", "ce soir", "hier"), "day"), (("cette semaine", "ces jours", "ces derniers jours", "en ce moment"), "week"), (("ce mois", "ce mois ci"), "month")):
+        if any(f" {w} " in padded for w in words): return rng
+    if any(f" {w} " in padded for w in _NEWS_WORDS): return "week"
+    return None
+
+
 # Masque la fenêtre console des sous-processus sous Windows (0 ailleurs)
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -195,6 +212,33 @@ MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
 
 FILLERS = {"hmm", "hum", "mm", "ah", "oh", "euh", "pff"}
 HALLUCINATION_PHRASES = ["sous titres", "amara", "merci d avoir", "abonnez"]
+
+_TAG_RE = re.compile(r"</?[A-Za-z][^<>]{0,200}>")       # une vraie balise (<strong>, </b>, <a href=…>), pas « 2 < 3 et 5 > 4 »
+
+
+def clean_result_text(value):
+    """Texte d'un résultat de recherche mis au propre : balises HTML retirées (<strong>…), entités décodées (&#x27; → ', &amp; → &, &quot; → "),
+    espaces unifiés. Certains moteurs (Brave) renvoient leurs extraits en HTML : sans ça, « d&#x27;ingrates » arrivait au modèle (qui le recopiait),
+    puis le retrait des « # » du texte affiché/dit le transformait en « d&x27;ingrates »."""
+    text = str(value or "")
+    if "<" in text: text = _TAG_RE.sub(" ", text)
+    if "&" in text:
+        text = html.unescape(text)
+        if "&" in text: text = html.unescape(text)        # texte doublement échappé (&amp;#x27;)
+    return " ".join(text.split())
+
+
+def clean_results(results):
+    """Nettoie `title` et `content` de chaque résultat (copie : la réponse d'origine n'est pas modifiée). Les autres champs restent tels quels."""
+    out = []
+    for res in results or []:
+        if isinstance(res, dict):
+            res = dict(res)
+            for key in ("title", "content"):
+                if key in res: res[key] = clean_result_text(res[key])
+        out.append(res)
+    return out
+
 
 _URL_RE   = re.compile(r'(https?://[^\s)\]>]+|www\.[^\s)\]>]+)')
 _EMOJI_RE = re.compile(r'[\U0001F000-\U0001FAFF\u2600-\u27BF*_`#]')
@@ -404,7 +448,7 @@ SEARCH_DOWN = "Recherche indisponible."   # ce que renvoie _search_web quand il 
 # Mots de politesse / de liaison qui ne servent à rien dans une recherche (comparés sans accent ni majuscule)
 _QUERY_FILLER = set("""tu peux peut pouvez regarder regarde regardes voir vois sur le la les l un une des de du d pour que qui quoi moi me m te t ta ton tes
 net internet web cherche chercher recherche rechercher verifie verifier trouve trouver dis donne s il plait stp svp est ce c qu et ou a au aux en dans avec
-ca cela elle on je j ai aimerais voudrais savoir maintenant""".split())
+ca cela elle on je j ai aimerais voudrais savoir maintenant quel quelle quels quelles sont""".split())
 
 
 def simplify_query(query):
@@ -460,6 +504,7 @@ PRIVATE_MARK = "⁣"            # caractère invisible placé devant un texte à
 
 def clean_for_tts(text):
     """Retire liens, emojis et marqueurs markdown avant la synthèse vocale."""
+    if "&" in text: text = html.unescape(text)            # une entité HTML (&#x27;) perdrait son « # » ci-dessous
     text = _URL_RE.sub('', text)
     text = _EMOJI_RE.sub('', text)
     text = re.sub(r'\(\s*\)', '', text)          # parenthèses vidées par le retrait d'un lien
@@ -1240,7 +1285,7 @@ def search_jobs_web(keywords, city, contract=None, limit=None):
             r.raise_for_status()
             data = r.json()
             note_searx_response(data)                              # compteur de recherches Brave (affiché en haut)
-            raw += data.get("results", [])
+            raw += clean_results(data.get("results", []))
         except (requests.exceptions.RequestException, ValueError):
             if page == 1: raise JobError("la recherche web est injoignable")
             break
@@ -1390,7 +1435,7 @@ def searx_search(query, limit=6, time_range="day"):
             r.raise_for_status()
             data = r.json()
             note_searx_response(data)                              # compteur de recherches Brave (affiché en haut)
-            found =[x for x in data.get("results", []) if str(x.get("url", "")).lower().startswith(("http://", "https://"))]
+            found = [x for x in clean_results(data.get("results", [])) if str(x.get("url", "")).lower().startswith(("http://", "https://"))]
         except (requests.exceptions.RequestException, ValueError):
             raise RoutineError("la recherche web est injoignable")
         if found: return found[:limit]
@@ -2145,6 +2190,8 @@ class AssistantEngine:
             "ou sur tout ce qui a pu changer récemment, tu DOIS appeler l'outil search_web avant de répondre, "
             "sans écrire de texte avant l'appel. "
             "Tu peux toujours chercher sur internet avec search_web : ne dis jamais que tu ne peux pas. "
+            "Tu ne peux pas ouvrir ni lire le contenu des liens toi-même : ne propose jamais de « lire les articles » ni de « tout résumer ». "
+            "Si les extraits ne suffisent pas, dis-le simplement et invite l'utilisateur à cliquer sur « Lire » sous une source. "
             "Appuie-toi uniquement sur les résultats de la recherche ; "
             "s'ils ne contiennent pas la réponse, dis simplement que tu n'as pas trouvé. "
             "Ne dis jamais que tu as fait une recherche, ni que « les résultats montrent » quelque chose, si aucun résultat de recherche ne t'a été fourni "
@@ -2601,18 +2648,21 @@ class AssistantEngine:
         self._search_failed = []
         try:
             data = None
+            period = query_time_range(query)                       # actualité / « cette semaine » : on demande les résultats récents
             if brave_level() == 2:                                 # Brave en pause : Tavily d'abord (s'il est disponible), sinon SearXNG sans Brave
-                found = tavily_search(query, limit=SOURCES_MAX)
+                found = tavily_search(query, time_range=period, limit=SOURCES_MAX)
                 if found: data = {"results": found}
             if data is None:
-                r = requests.get(SEARX_URL, params={"q": query, "format": "json", **searx_extra_params()}, timeout=10, auth=(user, password))
-                r.raise_for_status()
-                data = r.json()
-                note_searx_response(data)                          # compteur de recherches Brave (affiché en haut)
+                for tr in ([period, None] if period else [None]):  # si la période ne donne rien, un 2e essai sans filtre
+                    r = requests.get(SEARX_URL, params={"q": query, "format": "json", **({"time_range": tr} if tr else {}), **searx_extra_params()}, timeout=10, auth=(user, password))
+                    r.raise_for_status()
+                    data = r.json()
+                    note_searx_response(data)                      # compteur de recherches Brave (affiché en haut)
+                    if data.get("results"): break
                 if not data.get("results") and searx_failed_engines(data):      # SearXNG en panne : Tavily en secours
-                    found = tavily_search(query, limit=SOURCES_MAX)
+                    found = tavily_search(query, time_range=period, limit=SOURCES_MAX)
                     if found: data = {"results": found}
-            fetched = data.get("results", [])[:SOURCES_MAX]
+            fetched = clean_results(data.get("results", [])[:SOURCES_MAX])
             results = fetched[:max(4, min(self._wanted, 8))]      # le modèle lit 4 à 8 résultats (contexte limité)
             self._last_query = query
             self._log(f"[Recherche] « {query} » → {len(results)} résultat(s)")
@@ -3539,10 +3589,15 @@ class AssistantEngine:
 
     @staticmethod
     def _search_query(text):
-        """Requête de recherche : la question sans ponctuation, avec l'année en cours."""
+        """Requête de recherche : les mots utiles de la question (sans « quels sont les », « tu peux regarder »…) avec l'année en cours, sauf pour une
+        question datée (« cette semaine », « aujourd'hui »… : l'année n'apporte rien et fausse la recherche, ex. « présidentielle 2026 » alors qu'elle a lieu en 2027).
+        Constat du 11/12/2026 : « quels sont les actualités… » renvoyait des pages de grammaire sur le mot « quels »."""
         q = " ".join(re.sub(r"[?!.,;:]", " ", text).split())
+        words = simplify_query(q) or q                              # sans mots de liaison ni année ; « le prix du pain » reste utilisable
+        padded = f" {' '.join(normalize_text(text).split())} "
+        if any(f" {k} " in padded for k in _RELATIVE_DATE_WORDS) or query_time_range(text): return words      # période ou actualité : le filtre de date suffit, l'année fausserait
         year = datetime.datetime.now().year
-        return q if str(year) in q else f"{q} {year}"
+        return words if str(year) in words else f"{words} {year}"
 
     def _trim_history(self):
         system, rest = self.conversation_history[0], self.conversation_history[1:]
