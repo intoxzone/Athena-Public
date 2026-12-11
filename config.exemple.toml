@@ -104,6 +104,8 @@ mots_cles = [
 page_max_caracteres = 3000   # texte de la page transmis au modèle (plus grand = plus de contexte utilisé : reste sous ~6000)
 page_delai          = 10     # secondes max pour joindre le site
 page_taille_max_ko  = 1500   # taille maximale téléchargée (Ko)
+lire_sources        = 3      # « résume les articles » / « résume tout » après une recherche : nombre de sources lues (0 = désactivé, 5 max)
+lire_sources_caracteres = 1800   # texte gardé de chaque source (le total reste limité à ~5400 caractères)
 # Réponses écrites par le CODE, sans passer par le modèle (donc sans invention ni erreur de calcul) :
 meteo_directe       = true   # « quel temps demain à Paris ? », « va-t-il pleuvoir ce week-end ? » (Open-Meteo ; sans lieu dit : ta ville de [routine])
 calculs             = true   # « combien font 17 % de 240 ? », « 5 miles en km », « 80 dollars en euros » (devises : taux de la BCE, API Frankfurter)
