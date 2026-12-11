@@ -55,7 +55,7 @@ Les outils (mails, agenda, emploi, pages web, routine) sont déclenchés **par l
 | Mot de réveil | [Vosk](https://alphacephei.com/vosk/) (modèle français léger) |
 | Fin de phrase | [Silero VAD](https://github.com/snakers4/silero-vad) |
 | Synthèse vocale | [Kokoro-ONNX](https://github.com/thewh1teagle/kokoro-onnx) (voix française `ff_siwis`) |
-| Interface | [Flet](https://flet.dev) |
+| Interface | [PySide6](https://doc.qt.io/qtforpython-6/) (Qt) |
 
 ## Matériel et système
 
@@ -173,7 +173,7 @@ L'autorisation est gardée dans `agenda_token.json`, un fichier **secret** que G
 
 | Fichier | Rôle |
 |---|---|
-| `ui.py` | interface Flet |
+| `ui_qt.py`, `qtkit.py` | interface PySide6 (fenêtre, widgets maison) |
 | `engine.py` | moteur : écoute, transcription, modèle, voix, outils |
 | `agenda.py`, `connecter_agenda.py` | Google Agenda (OAuth, lecture seule) |
 | `veille.py` | « News IA » |

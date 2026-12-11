@@ -1,7 +1,5 @@
 # Dépendances d'Athena (versions avec lesquelles elle est testée, Python 3.12, Windows).
 # Installation : .\venv\Scripts\python.exe -m pip install -r app\requirements.txt
-flet>=1.1.2
-flet-desktop>=1.1.2
 PySide6-Essentials>=6.8
 requests>=2.32
 numpy>=2.0

@@ -1,6 +1,6 @@
-"""Lance Athena SANS fenêtre de console.
+"""Lance Athena SANS fenêtre de console (interface PySide6, ui_qt.py).
 
-Utilisation : raccourci « Athena » (Athena.lnk, qui appelle pythonw.exe du venv avec ce fichier) ou clic droit > Ouvrir avec pythonw.
+Utilisation : raccourci « Athena » (Athena.lnk, qui appelle pythonw.exe du venv avec ce fichier) ou double-clic sur ce fichier (il se relance avec le Python du venv).
 Les messages qui s'affichaient dans la console vont dans le fichier athena.log (à côté de ce fichier, ignoré par Git) :
 ouvre-le si Athena ne démarre pas ou plante. Pour voir la console en direct, utilise Athena-console.bat.
 """
@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
 sys.path.insert(0, HERE)
 
-# Un double-clic direct sur ce fichier utilise le Python « système » de Windows, qui n'a pas Flet : on se relance alors avec celui du venv.
+# Un double-clic direct sur ce fichier utilise le Python « système » de Windows, qui n'a pas PySide6 : on se relance alors avec celui du venv.
 VENV_PYTHONW = os.path.join(os.path.dirname(HERE), "venv", "Scripts", "pythonw.exe")      # D:\Athena\venv (à côté du dossier « app »)
 if (os.path.isfile(VENV_PYTHONW)
         and os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) != os.path.normcase(os.path.dirname(VENV_PYTHONW))):
@@ -34,11 +34,10 @@ except OSError:
 import logs
 logs.install()                        # chaque ligne du journal commence par l'heure : [16:34:11] ...
 
-import flet as ft
-import ui
+import ui_qt
 
 if "--verifier" in sys.argv:          # vérification sans ouvrir la fenêtre : « python Athena.pyw --verifier »
-    print("[Lanceur] Imports OK (flet, ui, engine).")
+    print("[Lanceur] Imports OK (PySide6, ui_qt, engine).")
     sys.exit(0)
 
-ft.run(ui.main, assets_dir=ui.ASSETS_DIR)       # assets_dir : dossier de l'icône de la fenêtre (assets\athena.ico)
+sys.exit(ui_qt.main())
