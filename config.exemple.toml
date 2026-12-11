@@ -258,16 +258,20 @@ max_evenements = 80      # événements listés au maximum à l'écran
 mots_parasites        = ["hmm", "hum", "mm", "ah", "oh", "euh", "pff"]
 phrases_hallucination = ["sous titres", "amara", "merci d avoir", "abonnez"]
 
-[pdf]
-# Lecture d'un PDF joint (bouton trombone à gauche de la saisie). Le fichier reste sur ton PC : rien n'est envoyé sur Internet.
-# Athena n'a qu'une petite fenêtre de lecture : un PDF long est lu par morceaux (résumé morceau par morceau, puis synthèse), ce qui prend
-# de la place en temps (environ 25 s pour 5 pages, 1 min 30 pour 30 pages). Pour une question précise, seuls les passages utiles sont lus.
-# Les PDF scannés (images, sans texte) ne sont pas lisibles.
+[document]
+# Lecture d'un document joint (bouton trombone à gauche de la saisie) : PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument (.odt)
+# et fichiers texte (.txt, .md, .csv, .tsv, .log, .json, .yaml). Le fichier reste sur ton PC : rien n'est envoyé sur Internet.
+# Athena n'a qu'une petite fenêtre de lecture : un long document est lu par morceaux (résumé morceau par morceau, puis synthèse), ce qui prend
+# du temps (environ 25 s pour 5 pages, 1 min 30 pour 30 pages). Pour une question précise, seuls les passages utiles sont lus.
+# Les images, graphiques, commentaires et notes d'orateur ne sont pas lus ; les PDF scannés (images sans texte) non plus.
+# Un Word, un texte ou un OpenDocument n'a pas de pages : il est découpé en « parties » ; un classeur Excel est lu feuille par feuille (valeurs
+# affichées, pas les formules) ; une présentation diapositive par diapositive.
 actif          = true
 taille_max_mo  = 20      # taille maximale du fichier, en Mo
-pages_max      = 200     # nombre maximal de pages lues
+pages_max      = 200     # nombre maximal de pages / parties / feuilles / diapositives lues
 taille_morceau = 7000    # caractères lus d'un coup par le modèle (reste sous ~8000 : la fenêtre du modèle est limitée)
-nb_passages    = 4       # passages donnés au modèle pour répondre à une question sur le PDF
+nb_passages    = 4       # passages donnés au modèle pour répondre à une question sur le document
+taille_partie  = 3000    # taille d'une « partie » d'un Word, d'un texte ou d'un OpenDocument (en caractères)
 
 # -------------------------------------------------------------------------------------
 #  Profils de volume. Le micro et la sortie se choisissent dans l'interface (fenêtre « Audio »,

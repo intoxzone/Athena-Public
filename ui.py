@@ -3,6 +3,7 @@ import threading
 import engine
 import veille
 import history
+import documents
 import queue
 import asyncio
 import time
@@ -41,7 +42,7 @@ THINKING_STATUS = ("Réflexion", "Recherche", "Lecture", "Routine")
 BRAVE_MIN_WIDTH = 960       # largeur (à droite de la barre latérale) à partir de laquelle l'encart Brave a la place d'être affiché dans l'en-tête
 NOTE_TEXTS = {"memoire": "Réponse de mémoire, non vérifiée : elle peut contenir des erreurs.",      # mention sous une réponse
               "doc": "Rédigé d'après un extrait de Wikipédia (source ci-dessous).",
-              "pdf": "Rédigé d'après le PDF joint : vérifie les chiffres et les dates sur le document."}
+              "pdf": "Rédigé d'après le document joint : vérifie les chiffres et les dates sur l'original."}
 
 
 def main(page: ft.Page):
@@ -59,10 +60,10 @@ def main(page: ft.Page):
 
     clipboard = ft.Clipboard()          # service du presse-papiers (bouton « Copier »)
     url_launcher = ft.UrlLauncher()     # ouvre les liens des sources dans le navigateur
-    file_picker = ft.FilePicker()       # sélecteur de fichiers (bouton « Joindre un PDF »)
+    file_picker = ft.FilePicker()       # sélecteur de fichiers (bouton « Joindre un document »)
     page.services.append(clipboard)
     page.services.append(url_launcher)
-    page.services.append(file_picker)   # sélecteur de fichiers du bouton « Joindre un PDF »
+    page.services.append(file_picker)   # sélecteur de fichiers du bouton « Joindre un document »
 
     assistant = None                    # le moteur, tant qu'il tourne
     mic_on = False                      # micro éteint (mode écrit) par défaut ; allumé = mode oral
@@ -104,18 +105,18 @@ def main(page: ft.Page):
     send_btn = ft.Container(width=48, height=48, border_radius=24, alignment=ft.Alignment.CENTER, ink=True,
                             tooltip="Envoyer")
     hint = ft.Text("", size=13, color=TEXT_2, text_align=ft.TextAlign.CENTER)
-    # --- PDF joint : bouton trombone (choix du fichier) + pastille « nom · pages » au-dessus de la saisie, avec une croix pour le fermer
+    # --- document joint (PDF, Word, Excel…) : bouton trombone (choix du fichier) + pastille « nom · pages » au-dessus de la saisie, avec une croix pour le fermer
     attach_btn = ft.Container(width=48, height=48, border_radius=24, alignment=ft.Alignment.CENTER, ink=True, bgcolor=SURFACE_2,
-                              tooltip="Joindre un PDF : Athena le lit et répond à tes questions dessus (il reste sur ton PC)",
+                              tooltip="Joindre un document (PDF, Word, Excel, PowerPoint, texte) : Athena le lit et répond à tes questions dessus (il reste sur ton PC). Autres moyens : copie un fichier dans l'Explorateur puis Ctrl+V ici, ou colle son chemin.",
                               content=ft.Icon(ft.Icons.ATTACH_FILE, size=22, color="#C3C7CD"))
     pdf_name = ft.Text("", size=13, color=TEXT, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True)
     pdf_detail = ft.Text("", size=12, color=TEXT_2)
-    pdf_close = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, icon_color=TEXT_2, tooltip="Fermer le PDF")
+    pdf_close = ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, icon_color=TEXT_2, tooltip="Fermer le document")
     pdf_chip = ft.Container(visible=False, width=CONTENT_W, bgcolor=SURFACE, border=ft.Border.all(1, ACCENT), border_radius=16,
                             padding=ft.Padding.only(left=14, right=4, top=2, bottom=2),
-                            content=ft.Row([ft.Icon(ft.Icons.PICTURE_AS_PDF, size=18, color=ACCENT), pdf_name, pdf_detail, pdf_close],
+                            content=ft.Row([ft.Icon(ft.Icons.DESCRIPTION_OUTLINED, size=18, color=ACCENT), pdf_name, pdf_detail, pdf_close],
                                            spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
-    pdf_state = {"name": None}                          # PDF actuellement joint (None = aucun)
+    pdf_state = {"name": None}                          # document actuellement joint (None = aucun)
     input_bar = ft.Container(width=CONTENT_W, bgcolor=SURFACE, border=ft.Border.all(1, BORDER), border_radius=32, padding=8,
                              content=ft.Row([attach_btn, mic_btn, text_input, send_btn], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
     stop_btn = ft.Container(visible=False, ink=True, border_radius=20, bgcolor=SURFACE, border=ft.Border.all(1, ACCENT),
@@ -298,14 +299,16 @@ def main(page: ft.Page):
         return isinstance(info.get("name"), str) and isinstance(info.get("pages"), int)
 
     def refresh_pdf(info):
-        """Affiche (ou retire) la pastille du PDF joint."""
+        """Affiche (ou retire) la pastille du document joint."""
         if info and "name" in info:
             pdf_state["name"] = info["name"]
             pdf_name.value = info["name"][:80]
-            pages = info["pages"]
-            pdf_detail.value = f"{pages} page{'s' if pages > 1 else ''}"
+            n = info["pages"]
+            one, many = info.get("unit"), info.get("unit_plural")                     # « page(s) », « partie(s) », « feuille(s) », « diapositive(s) »
+            one, many = (one, many) if isinstance(one, str) and isinstance(many, str) and one.isalpha() and many.isalpha() else ("page", "pages")
+            pdf_detail.value = f"{n} {one if n == 1 else many}"
             pdf_chip.visible = True
-            text_input.hint_text = "Pose une question sur le PDF, ou écris « résume »…"
+            text_input.hint_text = "Pose une question sur le document, ou écris « résume »…"
         else:
             pdf_state["name"] = None
             pdf_chip.visible = False
@@ -931,7 +934,7 @@ def main(page: ft.Page):
         elif msg_type == "document":
             if pdf_info_ok(data):
                 if isinstance(data, dict) and "error" in data:
-                    flash_hint(data["error"][:160])                  # PDF refusé : on le dit dans la ligne d'aide
+                    flash_hint(data["error"][:160])                  # document refusé : on le dit dans la ligne d'aide
                 else:
                     refresh_pdf(data)
                     if data and data.get("warn"):
@@ -1157,7 +1160,13 @@ def main(page: ft.Page):
         """Entrée dans le champ ou clic sur le bouton d'envoi. Le champ garde (ou récupère) le focus
         pour pouvoir enchaîner les messages sans cliquer à chaque fois."""
         text = text_input.value or ""
-        if text.strip() and assistant:
+        dropped = documents.document_path_from_text(text) if assistant else None          # un chemin de fichier collé : on joint le document au lieu d'envoyer le texte
+        if dropped:
+            text_input.value = ""
+            refresh_send()
+            page.update()
+            threading.Thread(target=assistant.attach_document, args=(dropped,), daemon=True).start()
+        elif text.strip() and assistant:
             text_input.value = ""
             refresh_send()
             page.update()
@@ -1173,14 +1182,29 @@ def main(page: ft.Page):
         await text_input.focus()
 
     async def attach_click(e):
-        """Trombone : choisit un PDF, le moteur le lit dans un thread (rien n'est envoyé sur Internet)."""
+        """Trombone : choisit un document, le moteur le lit dans un thread (rien n'est envoyé sur Internet)."""
         if not assistant:
             await flash_hint_async("Athena est arrêtée : clique sur « Relancer ».")
             return
-        files = await file_picker.pick_files(dialog_title="Choisir un PDF", file_type=ft.FilePickerFileType.CUSTOM,
-                                             allowed_extensions=["pdf"], allow_multiple=False)
+        files = await file_picker.pick_files(dialog_title="Choisir un document", file_type=ft.FilePickerFileType.CUSTOM,
+                                             allowed_extensions=documents.PICKER_EXT, allow_multiple=False)
         if files and getattr(files[0], "path", None):
-            threading.Thread(target=assistant.attach_pdf, args=(files[0].path,), daemon=True).start()
+            threading.Thread(target=assistant.attach_document, args=(files[0].path,), daemon=True).start()
+
+    async def on_key(e):
+        """Ctrl+V : si le presse-papiers contient un fichier copié dans l'Explorateur (et pas du texte), on le joint comme avec le trombone.
+        Le glisser-déposer depuis l'Explorateur n'existe pas dans Flet 1.1.2 (le client ne contient pas le module qui le gère)."""
+        if not (getattr(e, "ctrl", False) and str(getattr(e, "key", "")).lower() == "v"): return
+        try:
+            files = await clipboard.get_files()
+        except Exception:
+            return
+        paths = [f for f in (files or []) if isinstance(f, str) and documents.is_supported_path(f) and os.path.isfile(f)]
+        if not paths: return
+        if not assistant:
+            await flash_hint_async("Athena est arrêtée : clique sur « Relancer ».")
+            return
+        threading.Thread(target=assistant.attach_document, args=(paths[0],), daemon=True).start()
 
     def close_pdf(e):
         if assistant:
@@ -1190,6 +1214,7 @@ def main(page: ft.Page):
             page.update()
 
     attach_btn.on_click = attach_click
+    page.on_keyboard_event = on_key
     pdf_close.on_click = close_pdf
     mic_btn.on_click = toggle_mic
     send_btn.on_click = send_typed_message
