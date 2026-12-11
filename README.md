@@ -64,39 +64,72 @@ Les outils (mails, agenda, emploi, pages web, documents, routine) sont déclench
 
 ## Installation
 
-### 1. Organisation des dossiers
-
-Athena cherche ses modèles dans le **dossier parent** du code. Crée une arborescence comme celle-ci (le nom du dossier racine est libre) :
+Deux façons de faire : **l'installateur** (recommandé, un double-clic) ou **l'installation à la main**. Dans les deux cas, Athena attend la même arborescence : le code dans un dossier, et ses modèles dans des dossiers voisins.
 
 ```
-Athena/
-├─ app/                 ← ce dépôt
-├─ venv/                ← environnement Python
-├─ whisper/             ← ggml-small-q5_1.bin (modèle Whisper)
-├─ whisper-cpu/         ← build processeur de whisper.cpp, avec whisper-server.exe
-├─ kokoro/              ← kokoro-v1.0.onnx et voices-v1.0.bin
-├─ vosk/                ← vosk-model-small-fr-0.22/
-└─ silero/              ← silero_vad.onnx
+Athena/               ← dossier racine, nom libre
+├─ app/               ← ce dépôt (le nom du dossier est libre aussi)
+├─ venv/              ← environnement Python
+├─ whisper/           ← ggml-small-q5_1.bin (modèle Whisper)
+├─ whisper-cpu/       ← build processeur de whisper.cpp, avec whisper-server.exe
+├─ kokoro/            ← kokoro-v1.0.onnx et voices-v1.0.bin
+├─ vosk/              ← vosk-model-small-fr-0.22/
+└─ silero/            ← silero_vad.onnx
 ```
 
-### 2. Récupérer les modèles
+### Installation automatique (recommandée)
+
+**1. Installe les deux programmes que le script ne peut pas installer à ta place :**
+- **Python 3.12** depuis [python.org](https://www.python.org/downloads/) (ou `winget install Python.Python.3.12`). Une autre version (3.13…) ne convient pas : le script cherche précisément la 3.12.
+- **Ollama** depuis [ollama.com](https://ollama.com) (ou `winget install Ollama.Ollama`).
+
+**2. Mets le code dans un dossier**, lui-même rangé dans un dossier racine vide de ton choix (par exemple `D:\Athena\app`). Tu peux utiliser `git clone`, ou le bouton « Code › Download ZIP » de GitHub puis dézipper.
+
+**3. Double-clique sur `Installer.bat`**, dans le dossier du code. Il crée les dossiers voisins, puis installe :
+- Whisper : les programmes (version processeur) et le modèle `small` (~190 Mo) ;
+- Kokoro (~340 Mo), Vosk (~40 Mo) et Silero VAD (~2 Mo) ;
+- l'environnement Python `venv/` et les dépendances de `requirements.txt` ;
+- `config.toml`, copié depuis `config.exemple.toml` ;
+- le modèle Ollama `qwen3.5:9b` (~6,6 Go).
+
+Compte un peu plus de 7 Go de téléchargement en tout : de quelques minutes à une heure, selon ta connexion. Le script peut être **relancé sans risque** : ce qui est déjà installé est sauté, et un `config.toml` existant n'est jamais écrasé. Si le réseau coupe, relance-le. À la fin, un bilan indique ce qui est en place ou manquant.
+
+Options, à écrire après le nom du script dans un terminal (par exemple `.\Installer.bat -SansOllama`) :
+
+| Option | Effet |
+|---|---|
+| `-SansOllama` | ne télécharge pas le modèle de langage |
+| `-SansPython` | ne crée pas le `venv` et n'installe pas les dépendances |
+| `-Forcer` | retélécharge tout, même ce qui est déjà présent (sauf `config.toml`) |
+| `-ModeleOllama "nom:taille"` | autre modèle Ollama que `qwen3.5:9b` |
+| `-VersionWhisper "v1.9.2"` | autre version de whisper.cpp |
+
+Les versions des composants sont **volontairement figées** sur celles qui ont été testées : whisper.cpp **v1.9.2** (les versions 1.9.3 et suivantes ne publient plus de binaires Windows) et Silero VAD **v6.2.3**. Le détail est dans `installer.ps1`.
+
+Passe ensuite à la [configuration](#configuration).
+
+### Installation à la main
+
+**1. Crée l'arborescence** indiquée plus haut.
+
+**2. Récupère les modèles :**
 
 - **Ollama** : installe-le depuis [ollama.com](https://ollama.com), puis `ollama pull qwen3.5:9b`.
-- **Whisper** : binaires Windows (`whisper-bin-x64.zip`) dans les [versions de whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases), à dézipper dans `whisper-cpu/` ; modèle `ggml-small-q5_1.bin` sur [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp), à mettre dans `whisper/`.
+- **Whisper** : binaires Windows `whisper-bin-x64.zip` de la version [v1.9.2](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2) de whisper.cpp (les versions 1.9.3 et suivantes n'en fournissent plus), à dézipper de façon que `whisper-server.exe` se trouve directement dans `whisper-cpu/` (le zip contient un dossier `Release` : copie son contenu, pas le dossier lui-même) ; modèle `ggml-small-q5_1.bin` sur [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp), à mettre dans `whisper/`.
 - **Kokoro** : `kokoro-v1.0.onnx` et `voices-v1.0.bin` dans les versions du dépôt [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx).
 - **Vosk** : `vosk-model-small-fr-0.22` sur la [page des modèles Vosk](https://alphacephei.com/vosk/models).
-- **Silero VAD** : `silero_vad.onnx` dans le dépôt [silero-vad](https://github.com/snakers4/silero-vad).
+- **Silero VAD** : `silero_vad.onnx` de la version [v6.2.3](https://github.com/snakers4/silero-vad/tree/v6.2.3/src/silero_vad/data) du dépôt silero-vad (la branche principale contient un modèle plus récent, non testé).
 
-### 3. Python
-
-Dans PowerShell, depuis le dossier racine :
+**3. Python.** Dans PowerShell, depuis le dossier racine :
 
 ```powershell
 py -3.12 -m venv venv
 .\venv\Scripts\python.exe -m pip install -r app\requirements.txt
 ```
 
-### 4. Configuration
+### Configuration
+
+Si tu as utilisé l'installateur, `config.toml` existe déjà. Sinon, copie le modèle :
 
 ```powershell
 cd app
@@ -113,7 +146,7 @@ Ouvre `config.toml` : le fichier est commenté ligne par ligne. Tout réglage ab
 
 Les chemins des modèles et d'Ollama ont des valeurs par défaut : ne les change que si tes dossiers sont ailleurs.
 
-### 5. Lancer
+### Lancer
 
 - **Avec la console** (pour voir les messages) : double-clic sur `Athena-console.bat`.
 - **Sans console** : lance `Athena.pyw` avec le `pythonw.exe` du venv ; les messages vont dans `athena.log`. Tu peux en faire un raccourci ; une icône ronde est fournie dans `assets/athena-qt.ico`.
@@ -186,6 +219,7 @@ L'autorisation est gardée dans `agenda_token.json`, un fichier **secret** que G
 | `meteo.py` | météo à la demande (Open-Meteo) |
 | `calcul.py` | calculs, conversions d'unités et de devises |
 | `logs.py` | horodatage de la console |
+| `Installer.bat`, `installer.ps1` | installateur : modèles, programmes, environnement Python, modèle Ollama |
 | `Athena.pyw`, `Athena-console.bat` | lanceurs sans et avec console |
 | `assets/` | icônes de la fenêtre et police d'icônes |
 
